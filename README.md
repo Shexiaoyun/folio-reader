@@ -26,8 +26,9 @@
 - **Trilium Notes 集成（ETAPI）**：
   - 支持连接测试、单条批注推送、AI 问答直发、整本书笔记汇总导出
   - 可开启「按书籍自动归档」，自动在 Trilium 中为每本书创建 `《书名》阅读笔记` 父节点
-- **本地存储**：
-  - 所有书架索引、批注、AI 对话与设置均保存在本机 Electron `userData/folio-data` 目录中
+- **本地存储（支持自定义目录）**：
+  - 默认保存在 `%APPDATA%\folio-reader\folio-data\`（Windows），包含 `library.json`（书架与进度）、`annotations/`（划线与批注）、`chats/`（AI 对话记录）
+  - 可在「设置 → 笔记与数据存储位置」中自定义目录（如网盘 / Git 仓库），支持一键打开目录、恢复默认并自动迁移现有数据
 
 ## 快速开始
 

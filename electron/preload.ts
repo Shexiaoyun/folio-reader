@@ -38,6 +38,14 @@ export interface FolioAPI {
   listAnnotations: (bookId: string) => Promise<Annotation[]>;
   upsertAnnotation: (annotation: Annotation) => Promise<Annotation[]>;
   deleteAnnotation: (bookId: string, annotationId: string) => Promise<Annotation[]>;
+  replaceAnnotations: (bookId: string, list: Annotation[]) => Promise<Annotation[]>;
+  getStorageInfo: () => Promise<{ dataDir: string; defaultDir: string; isCustom: boolean }>;
+  chooseStorageDir: () => Promise<string | null>;
+  setStorageDir: (
+    nextDir: string | null,
+    migrateExisting: boolean
+  ) => Promise<{ dataDir: string; isCustom: boolean; migratedFiles: number }>;
+  openStorageDir: () => Promise<string>;
   listChats: (bookId: string) => Promise<AiChatMessage[]>;
   saveChats: (bookId: string, messages: AiChatMessage[]) => Promise<void>;
   setBookIndex: (
@@ -77,6 +85,13 @@ const api: FolioAPI = {
   upsertAnnotation: (annotation) => ipcRenderer.invoke('annotations:upsert', annotation),
   deleteAnnotation: (bookId, annotationId) =>
     ipcRenderer.invoke('annotations:delete', bookId, annotationId),
+  replaceAnnotations: (bookId, list) =>
+    ipcRenderer.invoke('annotations:replace-all', bookId, list),
+  getStorageInfo: () => ipcRenderer.invoke('storage:get-info'),
+  chooseStorageDir: () => ipcRenderer.invoke('storage:choose-dir'),
+  setStorageDir: (nextDir, migrateExisting) =>
+    ipcRenderer.invoke('storage:set-dir', nextDir, migrateExisting),
+  openStorageDir: () => ipcRenderer.invoke('storage:open-dir'),
   listChats: (bookId) => ipcRenderer.invoke('chats:list', bookId),
   saveChats: (bookId, messages) => ipcRenderer.invoke('chats:save', bookId, messages),
   setBookIndex: (bookId, title, entries) =>

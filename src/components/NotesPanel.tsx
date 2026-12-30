@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Highlighter,
+  Redo2,
   Send,
   Sparkles,
   Trash2,
   Underline,
+  Undo2,
   UploadCloud,
 } from 'lucide-react';
 import type { Annotation, AnnotationStyle, HighlightColor } from '../../shared/types';
@@ -14,6 +16,12 @@ import { HIGHLIGHT_COLORS, getHighlightMeta } from '../utils';
 interface NotesPanelProps {
   annotations: Annotation[];
   focusedAnnotationId: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoLabel?: string;
+  redoLabel?: string;
+  onUndo: () => void;
+  onRedo: () => void;
   onJump: (ann: Annotation) => void;
   onUpdate: (ann: Annotation) => void;
   onDelete: (annId: string) => void;
@@ -27,6 +35,12 @@ interface NotesPanelProps {
 export const NotesPanel: React.FC<NotesPanelProps> = ({
   annotations,
   focusedAnnotationId,
+  canUndo,
+  canRedo,
+  undoLabel,
+  redoLabel,
+  onUndo,
+  onRedo,
   onJump,
   onUpdate,
   onDelete,
@@ -66,17 +80,35 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
     <div className="sidebar-content">
       <div className="notes-header-actions">
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          共 {annotations.length} 条划线/批注
+          共 {annotations.length} 条
         </span>
-        <button
-          className="btn btn-sm"
-          onClick={onExportAll}
-          disabled={annotations.length === 0 || exportingAll}
-          title="将当前书籍的全部划线、批注和 AI 解释汇总导出到 Trilium"
-        >
-          <UploadCloud size={13} />
-          {exportingAll ? '导出中…' : '汇总到 Trilium'}
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            className="btn btn-ghost btn-icon btn-sm"
+            disabled={!canUndo}
+            title={undoLabel ? `撤销：${undoLabel}（Ctrl+Z）` : '撤销（Ctrl+Z）'}
+            onClick={onUndo}
+          >
+            <Undo2 size={14} />
+          </button>
+          <button
+            className="btn btn-ghost btn-icon btn-sm"
+            disabled={!canRedo}
+            title={redoLabel ? `重做：${redoLabel}（Ctrl+Y）` : '重做（Ctrl+Y）'}
+            onClick={onRedo}
+          >
+            <Redo2 size={14} />
+          </button>
+          <button
+            className="btn btn-sm"
+            onClick={onExportAll}
+            disabled={annotations.length === 0 || exportingAll}
+            title="将当前书籍的全部划线、批注和 AI 解释汇总导出到 Trilium"
+          >
+            <UploadCloud size={13} />
+            {exportingAll ? '导出中…' : '汇总到 Trilium'}
+          </button>
+        </div>
       </div>
 
       {annotations.length === 0 ? (

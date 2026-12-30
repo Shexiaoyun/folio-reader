@@ -98,6 +98,7 @@ export interface AppSettings {
   fontSize: number;
   defaultPdfZoom: number;
   sidebarWidth: number;
+  dataDir?: string;
 }
 
 export interface AiChatMessage {

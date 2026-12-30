@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, FolderOpen, Loader2, RotateCcw, X, XCircle } from 'lucide-react';
 import type { AiAgentIntensity, AppSettings, TriliumTestResult } from '../../shared/types';
 
 interface SettingsModalProps {
   settings: AppSettings;
   onSave: (next: AppSettings) => Promise<void>;
+  onDataDirChanged?: (newDir: string, migratedFiles: number) => void;
   onClose: () => void;
 }
 
@@ -45,6 +46,7 @@ const AI_PRESETS = [
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onSave,
+  onDataDirChanged,
   onClose,
 }) => {
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
@@ -52,10 +54,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [testResult, setTestResult] = useState<TriliumTestResult | null>(null);
   const [saving, setSaving] = useState(false);
   const [openAtLogin, setOpenAtLogin] = useState(false);
+  const [storageInfo, setStorageInfo] = useState<{
+    dataDir: string;
+    defaultDir: string;
+    isCustom: boolean;
+  } | null>(null);
+  const [migrateOnMove, setMigrateOnMove] = useState(true);
+  const [storageMsg, setStorageMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     window.folioAPI.getOpenAtLogin().then(setOpenAtLogin).catch(() => {});
+    window.folioAPI.getStorageInfo().then(setStorageInfo).catch(() => {});
   }, []);
+
+  const handleChooseDataDir = async () => {
+    const picked = await window.folioAPI.chooseStorageDir();
+    if (!picked) return;
+    setStorageMsg(null);
+    try {
+      const res = await window.folioAPI.setStorageDir(picked, migrateOnMove);
+      setStorageInfo((prev) => ({
+        dataDir: res.dataDir,
+        defaultDir: prev?.defaultDir ?? res.dataDir,
+        isCustom: res.isCustom,
+      }));
+      setDraft((d) => ({ ...d, dataDir: res.isCustom ? res.dataDir : undefined }));
+      setStorageMsg({
+        ok: true,
+        text: migrateOnMove
+          ? `已切换存储目录并迁移 ${res.migratedFiles} 个文件`
+          : '已切换存储目录',
+      });
+      onDataDirChanged?.(res.dataDir, res.migratedFiles);
+    } catch (err) {
+      setStorageMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  const handleResetDataDir = async () => {
+    setStorageMsg(null);
+    try {
+      const res = await window.folioAPI.setStorageDir(null, migrateOnMove);
+      setStorageInfo((prev) => ({
+        dataDir: res.dataDir,
+        defaultDir: prev?.defaultDir ?? res.dataDir,
+        isCustom: false,
+      }));
+      setDraft((d) => ({ ...d, dataDir: undefined }));
+      setStorageMsg({
+        ok: true,
+        text: migrateOnMove
+          ? `已恢复默认目录并迁移 ${res.migratedFiles} 个文件`
+          : '已恢复默认目录',
+      });
+      onDataDirChanged?.(res.dataDir, res.migratedFiles);
+    } catch (err) {
+      setStorageMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
 
   const handleTestTrilium = async () => {
     setTesting(true);
@@ -322,6 +384,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 {testResult.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
                 <span>{testResult.message}</span>
+              </div>
+            )}
+          </section>
+
+          {/* Storage Location Section */}
+          <section className="form-section">
+            <h4 className="form-section-title">
+              <span>笔记与数据存储位置</span>
+              <button
+                className="btn btn-sm"
+                type="button"
+                onClick={() => window.folioAPI.openStorageDir().catch(() => {})}
+              >
+                <FolderOpen size={13} />
+                打开目录
+              </button>
+            </h4>
+
+            <div className="form-field">
+              <label className="form-label">当前存储目录</label>
+              <input
+                className="input"
+                readOnly
+                value={storageInfo?.dataDir ?? '加载中…'}
+              />
+              <span className="form-hint">
+                包含 <code>library.json</code>（书架与进度）、<code>annotations/</code>（划线与批注）、<code>chats/</code>（AI 对话记录）。可指向网盘或 Git 目录方便同步备份；配置文件 <code>settings.json</code> 始终保留在系统默认目录。
+              </span>
+            </div>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={migrateOnMove}
+                onChange={(e) => setMigrateOnMove(e.target.checked)}
+              />
+              切换目录时自动复制迁移现有书架、批注与对话文件
+            </label>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                className="btn btn-sm"
+                type="button"
+                onClick={handleChooseDataDir}
+              >
+                <FolderOpen size={13} />
+                更改目录…
+              </button>
+              {storageInfo?.isCustom && (
+                <button
+                  className="btn btn-sm"
+                  type="button"
+                  onClick={handleResetDataDir}
+                >
+                  <RotateCcw size={13} />
+                  恢复默认
+                </button>
+              )}
+            </div>
+
+            {storageMsg && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12.5,
+                  color: storageMsg.ok ? 'var(--success)' : 'var(--danger)',
+                }}
+              >
+                {storageMsg.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+                <span>{storageMsg.text}</span>
               </div>
             )}
           </section>

@@ -11,30 +11,45 @@ import {
   DEFAULT_SETTINGS,
 } from '../shared/types';
 
-function getDataDir(): string {
+let cachedDataDir: string | null = null;
+
+export function getDefaultDataDir(): string {
   return path.join(app.getPath('userData'), 'folio-data');
 }
 
-function getAnnotationsDir(): string {
-  return path.join(getDataDir(), 'annotations');
-}
-
-function getChatsDir(): string {
-  return path.join(getDataDir(), 'chats');
-}
-
-function getLibraryPath(): string {
-  return path.join(getDataDir(), 'library.json');
+function getConfigDir(): string {
+  return getDefaultDataDir();
 }
 
 function getSettingsPath(): string {
-  return path.join(getDataDir(), 'settings.json');
+  return path.join(getConfigDir(), 'settings.json');
+}
+
+export async function getDataDir(): Promise<string> {
+  if (cachedDataDir) return cachedDataDir;
+  const saved = await readJson<Partial<AppSettings>>(getSettingsPath(), {});
+  const custom = saved.dataDir?.trim();
+  cachedDataDir = custom ? path.resolve(custom) : getDefaultDataDir();
+  return cachedDataDir;
+}
+
+async function getAnnotationsDir(): Promise<string> {
+  return path.join(await getDataDir(), 'annotations');
+}
+
+async function getChatsDir(): Promise<string> {
+  return path.join(await getDataDir(), 'chats');
+}
+
+async function getLibraryPath(): Promise<string> {
+  return path.join(await getDataDir(), 'library.json');
 }
 
 async function ensureDirs(): Promise<void> {
-  await fs.mkdir(getDataDir(), { recursive: true });
-  await fs.mkdir(getAnnotationsDir(), { recursive: true });
-  await fs.mkdir(getChatsDir(), { recursive: true });
+  await fs.mkdir(getConfigDir(), { recursive: true });
+  await fs.mkdir(await getDataDir(), { recursive: true });
+  await fs.mkdir(await getAnnotationsDir(), { recursive: true });
+  await fs.mkdir(await getChatsDir(), { recursive: true });
 }
 
 async function readJson<T>(filePath: string, fallback: T): Promise<T> {
@@ -64,6 +79,10 @@ export function detectFormat(filePath: string): BookFormat | null {
 
 export async function getSettings(): Promise<AppSettings> {
   const saved = await readJson<Partial<AppSettings>>(getSettingsPath(), {});
+  const resolvedDir = saved.dataDir?.trim()
+    ? path.resolve(saved.dataDir.trim())
+    : getDefaultDataDir();
+  cachedDataDir = resolvedDir;
   return {
     ai: { ...DEFAULT_SETTINGS.ai, ...(saved.ai ?? {}) },
     trilium: { ...DEFAULT_SETTINGS.trilium, ...(saved.trilium ?? {}) },
@@ -71,11 +90,18 @@ export async function getSettings(): Promise<AppSettings> {
     fontSize: saved.fontSize ?? DEFAULT_SETTINGS.fontSize,
     defaultPdfZoom: saved.defaultPdfZoom ?? DEFAULT_SETTINGS.defaultPdfZoom,
     sidebarWidth: saved.sidebarWidth ?? DEFAULT_SETTINGS.sidebarWidth,
+    dataDir: saved.dataDir?.trim() ? path.resolve(saved.dataDir.trim()) : undefined,
   };
 }
 
 export async function saveSettings(partial: Partial<AppSettings>): Promise<AppSettings> {
   const current = await getSettings();
+  const nextDataDir =
+    'dataDir' in partial
+      ? partial.dataDir?.trim()
+        ? path.resolve(partial.dataDir.trim())
+        : undefined
+      : current.dataDir;
   const merged: AppSettings = {
     ai: { ...current.ai, ...(partial.ai ?? {}) },
     trilium: { ...current.trilium, ...(partial.trilium ?? {}) },
@@ -83,13 +109,66 @@ export async function saveSettings(partial: Partial<AppSettings>): Promise<AppSe
     fontSize: partial.fontSize ?? current.fontSize,
     defaultPdfZoom: partial.defaultPdfZoom ?? current.defaultPdfZoom,
     sidebarWidth: partial.sidebarWidth ?? current.sidebarWidth,
+    dataDir: nextDataDir,
   };
   await writeJson(getSettingsPath(), merged);
+  cachedDataDir = nextDataDir ?? getDefaultDataDir();
   return merged;
 }
 
+export async function setDataDir(
+  nextDirInput: string | null,
+  migrateExisting: boolean
+): Promise<{ dataDir: string; isCustom: boolean; migratedFiles: number }> {
+  const oldDir = await getDataDir();
+  const targetDir = nextDirInput?.trim()
+    ? path.resolve(nextDirInput.trim())
+    : getDefaultDataDir();
+
+  // Verify target directory is creatable and writable
+  await fs.mkdir(targetDir, { recursive: true });
+  const probe = path.join(targetDir, `.folio-write-test-${Date.now()}`);
+  await fs.writeFile(probe, 'ok', 'utf-8');
+  await fs.unlink(probe);
+
+  let migratedFiles = 0;
+  if (migrateExisting && path.resolve(oldDir).toLowerCase() !== path.resolve(targetDir).toLowerCase()) {
+    const oldLib = path.join(oldDir, 'library.json');
+    const newLib = path.join(targetDir, 'library.json');
+    try {
+      await fs.copyFile(oldLib, newLib);
+      migratedFiles++;
+    } catch {
+      // no library.json yet
+    }
+
+    for (const sub of ['annotations', 'chats']) {
+      const srcSub = path.join(oldDir, sub);
+      const dstSub = path.join(targetDir, sub);
+      await fs.mkdir(dstSub, { recursive: true });
+      try {
+        const files = await fs.readdir(srcSub);
+        for (const f of files) {
+          if (!f.endsWith('.json')) continue;
+          await fs.copyFile(path.join(srcSub, f), path.join(dstSub, f));
+          migratedFiles++;
+        }
+      } catch {
+        // subfolder may not exist yet
+      }
+    }
+  }
+
+  const isCustom =
+    path.resolve(targetDir).toLowerCase() !== path.resolve(getDefaultDataDir()).toLowerCase();
+  await saveSettings({ dataDir: isCustom ? targetDir : undefined });
+  cachedDataDir = targetDir;
+
+  return { dataDir: targetDir, isCustom, migratedFiles };
+}
+
 export async function listBooks(): Promise<BookRecord[]> {
-  const books = await readJson<BookRecord[]>(getLibraryPath(), []);
+  const books = await readJson<BookRecord[]>(await getLibraryPath(), []);
   return books.sort((a, b) => b.lastOpenedAt.localeCompare(a.lastOpenedAt));
 }
 
@@ -100,14 +179,14 @@ export async function addOrGetBook(filePath: string): Promise<BookRecord> {
   }
   const stat = await fs.stat(filePath);
   const resolved = path.resolve(filePath);
-  const books = await readJson<BookRecord[]>(getLibraryPath(), []);
+  const books = await readJson<BookRecord[]>(await getLibraryPath(), []);
   const existing = books.find((b) => path.resolve(b.filePath).toLowerCase() === resolved.toLowerCase());
   const now = new Date().toISOString();
 
   if (existing) {
     existing.lastOpenedAt = now;
     existing.fileSize = stat.size;
-    await writeJson(getLibraryPath(), books);
+    await writeJson(await getLibraryPath(), books);
     return existing;
   }
 
@@ -124,7 +203,7 @@ export async function addOrGetBook(filePath: string): Promise<BookRecord> {
     progress: 0,
   };
   books.push(record);
-  await writeJson(getLibraryPath(), books);
+  await writeJson(await getLibraryPath(), books);
   return record;
 }
 
@@ -132,24 +211,24 @@ export async function updateBook(
   bookId: string,
   patch: Partial<Omit<BookRecord, 'id' | 'addedAt'>>
 ): Promise<BookRecord | null> {
-  const books = await readJson<BookRecord[]>(getLibraryPath(), []);
+  const books = await readJson<BookRecord[]>(await getLibraryPath(), []);
   const idx = books.findIndex((b) => b.id === bookId);
   if (idx === -1) return null;
   books[idx] = { ...books[idx], ...patch };
-  await writeJson(getLibraryPath(), books);
+  await writeJson(await getLibraryPath(), books);
   return books[idx];
 }
 
 export async function removeBook(bookId: string): Promise<void> {
-  const books = await readJson<BookRecord[]>(getLibraryPath(), []);
+  const books = await readJson<BookRecord[]>(await getLibraryPath(), []);
   const filtered = books.filter((b) => b.id !== bookId);
-  await writeJson(getLibraryPath(), filtered);
+  await writeJson(await getLibraryPath(), filtered);
 }
 
 export async function listAnnotations(bookId: string): Promise<Annotation[]> {
   const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
   const list = await readJson<Annotation[]>(
-    path.join(getAnnotationsDir(), `${safeId}.json`),
+    path.join(await getAnnotationsDir(), `${safeId}.json`),
     []
   );
   return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -157,7 +236,7 @@ export async function listAnnotations(bookId: string): Promise<Annotation[]> {
 
 export async function saveAnnotations(bookId: string, list: Annotation[]): Promise<void> {
   const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
-  await writeJson(path.join(getAnnotationsDir(), `${safeId}.json`), list);
+  await writeJson(path.join(await getAnnotationsDir(), `${safeId}.json`), list);
 }
 
 export async function upsertAnnotation(annotation: Annotation): Promise<Annotation[]> {
@@ -181,10 +260,10 @@ export async function deleteAnnotation(bookId: string, annotationId: string): Pr
 
 export async function listChats(bookId: string): Promise<AiChatMessage[]> {
   const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
-  return readJson<AiChatMessage[]>(path.join(getChatsDir(), `${safeId}.json`), []);
+  return readJson<AiChatMessage[]>(path.join(await getChatsDir(), `${safeId}.json`), []);
 }
 
 export async function saveChats(bookId: string, messages: AiChatMessage[]): Promise<void> {
   const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
-  await writeJson(path.join(getChatsDir(), `${safeId}.json`), messages);
+  await writeJson(path.join(await getChatsDir(), `${safeId}.json`), messages);
 }

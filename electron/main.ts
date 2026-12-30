@@ -13,13 +13,17 @@ import type {
 import {
   addOrGetBook,
   deleteAnnotation,
+  getDataDir,
+  getDefaultDataDir,
   getSettings,
   listAnnotations,
   listBooks,
   listChats,
   removeBook,
+  saveAnnotations,
   saveChats,
   saveSettings,
+  setDataDir,
   updateBook,
   upsertAnnotation,
 } from './storage';
@@ -215,12 +219,54 @@ function registerIpcHandlers(): void {
     saveSettings(partial)
   );
 
+  ipcMain.handle('storage:get-info', async () => {
+    const dataDir = await getDataDir();
+    const defaultDir = getDefaultDataDir();
+    return {
+      dataDir,
+      defaultDir,
+      isCustom: path.resolve(dataDir).toLowerCase() !== path.resolve(defaultDir).toLowerCase(),
+    };
+  });
+
+  ipcMain.handle('storage:choose-dir', async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? mainWindow;
+    const current = await getDataDir();
+    const result = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '选择笔记与数据存储目录',
+      defaultPath: current,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle(
+    'storage:set-dir',
+    (_event, nextDir: string | null, migrateExisting: boolean) =>
+      setDataDir(nextDir, migrateExisting)
+  );
+
+  ipcMain.handle('storage:open-dir', async () => {
+    const dir = await getDataDir();
+    await fs.mkdir(dir, { recursive: true });
+    await shell.openPath(dir);
+    return dir;
+  });
+
   ipcMain.handle('annotations:list', (_event, bookId: string) => listAnnotations(bookId));
   ipcMain.handle('annotations:upsert', (_event, annotation: Annotation) =>
     upsertAnnotation(annotation)
   );
   ipcMain.handle('annotations:delete', (_event, bookId: string, annotationId: string) =>
     deleteAnnotation(bookId, annotationId)
+  );
+  ipcMain.handle(
+    'annotations:replace-all',
+    async (_event, bookId: string, list: Annotation[]) => {
+      await saveAnnotations(bookId, list);
+      return listAnnotations(bookId);
+    }
   );
 
   ipcMain.handle('chats:list', (_event, bookId: string) => listChats(bookId));

@@ -133,6 +133,10 @@ export const App: React.FC = () => {
         <SettingsModal
           settings={settings}
           onSave={handleSaveSettings}
+          onDataDirChanged={() => {
+            refreshBooks().catch(() => {});
+            window.folioAPI.getSettings().then(setSettings).catch(() => {});
+          }}
           onClose={() => setShowSettings(false)}
         />
       )}

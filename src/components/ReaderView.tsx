@@ -96,6 +96,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     () => new Map()
   );
   const [chatsByBook, setChatsByBook] = useState<Map<string, AiChatMessage[]>>(() => new Map());
+  const [undoByBook, setUndoByBook] = useState<
+    Record<string, Array<{ label: string; before: Annotation[]; after: Annotation[] }>>
+  >({});
+  const [redoByBook, setRedoByBook] = useState<
+    Record<string, Array<{ label: string; before: Annotation[]; after: Annotation[] }>>
+  >({});
 
   // Right utility sidebar (AI / Notes / TOC)
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -172,6 +178,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const activeAnnotations = annotationsByBook.get(activeBook.id) ?? [];
   const activeMessages = chatsByBook.get(activeBook.id) ?? [];
+  const activeUndoStack = undoByBook[activeBook.id] ?? [];
+  const activeRedoStack = redoByBook[activeBook.id] ?? [];
+  const annotationsByBookRef = useRef(annotationsByBook);
+  annotationsByBookRef.current = annotationsByBook;
+  const undoByBookRef = useRef(undoByBook);
+  undoByBookRef.current = undoByBook;
+  const redoByBookRef = useRef(redoByBook);
+  redoByBookRef.current = redoByBook;
+  const activeBookIdRef = useRef(activeBook.id);
+  activeBookIdRef.current = activeBook.id;
 
   // Keep page input in sync with focused pane
   useEffect(() => {
@@ -383,6 +399,51 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     return unsubscribe;
   }, []);
 
+  // Annotations Undo/Redo history (declared before keyboard shortcut listener)
+  const recordAnnotationHistory = useCallback(
+    (bookId: string, label: string, before: Annotation[], after: Annotation[]) => {
+      setUndoByBook((prev) => {
+        const list = [...(prev[bookId] ?? []), { label, before, after }];
+        if (list.length > 50) list.shift();
+        return { ...prev, [bookId]: list };
+      });
+      setRedoByBook((prev) => ({ ...prev, [bookId]: [] }));
+    },
+    []
+  );
+
+  const handleUndoAnnotation = useCallback(async () => {
+    const bookId = activeBookIdRef.current;
+    const stack = undoByBookRef.current[bookId] ?? [];
+    if (stack.length === 0) return;
+    const entry = stack[stack.length - 1];
+    setUndoByBook((prev) => ({ ...prev, [bookId]: stack.slice(0, -1) }));
+    setRedoByBook((prev) => ({ ...prev, [bookId]: [...(prev[bookId] ?? []), entry] }));
+    const restored = await window.folioAPI.replaceAnnotations(bookId, entry.before);
+    setAnnotationsByBook((prev) => {
+      const m = new Map(prev);
+      m.set(bookId, restored);
+      return m;
+    });
+    onToast(`已撤销：${entry.label}（Ctrl+Y 重做）`);
+  }, [onToast]);
+
+  const handleRedoAnnotation = useCallback(async () => {
+    const bookId = activeBookIdRef.current;
+    const stack = redoByBookRef.current[bookId] ?? [];
+    if (stack.length === 0) return;
+    const entry = stack[stack.length - 1];
+    setRedoByBook((prev) => ({ ...prev, [bookId]: stack.slice(0, -1) }));
+    setUndoByBook((prev) => ({ ...prev, [bookId]: [...(prev[bookId] ?? []), entry] }));
+    const restored = await window.folioAPI.replaceAnnotations(bookId, entry.after);
+    setAnnotationsByBook((prev) => {
+      const m = new Map(prev);
+      m.set(bookId, restored);
+      return m;
+    });
+    onToast(`已重做：${entry.label}`);
+  }, [onToast]);
+
   // Global keyboard shortcuts directed at focused pane
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -412,6 +473,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (!pane) return;
 
       if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndoAnnotation();
+          return;
+        }
+        if (
+          e.key.toLowerCase() === 'y' ||
+          (e.key.toLowerCase() === 'z' && e.shiftKey)
+        ) {
+          e.preventDefault();
+          handleRedoAnnotation();
+          return;
+        }
         if (e.key === '=' || e.key === '+') {
           e.preventDefault();
           if (activeBook.format === 'pdf') {
@@ -487,6 +561,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     pickerTargetGroupId,
     settings.fontSize,
     onUpdateSettings,
+    handleUndoAnnotation,
+    handleRedoAnnotation,
   ]);
 
   const handleSnapshotChange = useCallback((snap: PaneSnapshot) => {
@@ -686,6 +762,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     color: HighlightColor,
     note = ''
   ): Promise<Annotation> => {
+    const before = structuredClone(annotationsByBookRef.current.get(targetBookId) ?? []);
     const now = new Date().toISOString();
     const ann: Annotation = {
       id: uid(),
@@ -701,6 +778,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       updatedAt: now,
     };
     const next = await window.folioAPI.upsertAnnotation(ann);
+    const label = note ? '添加批注' : style === 'highlight' ? '添加高亮' : '添加下划线';
+    recordAnnotationHistory(targetBookId, label, before, structuredClone(next));
     setAnnotationsByBook((prev) => {
       const m = new Map(prev);
       m.set(targetBookId, next);
@@ -708,12 +787,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     });
     setSelection(null);
     window.getSelection()?.removeAllRanges();
-    onToast(style === 'highlight' ? '已添加高亮' : '已添加下划线', 'success');
+    onToast(`已${label}（Ctrl+Z 可撤回）`, 'success');
     return ann;
   };
 
   const handleUpdateAnnotation = async (ann: Annotation) => {
+    const before = structuredClone(annotationsByBookRef.current.get(ann.bookId) ?? []);
+    const prevAnn = before.find((a) => a.id === ann.id);
     const next = await window.folioAPI.upsertAnnotation(ann);
+    const label =
+      prevAnn && prevAnn.color !== ann.color
+        ? '修改颜色'
+        : prevAnn && prevAnn.style !== ann.style
+        ? '切换样式'
+        : '编辑批注';
+    recordAnnotationHistory(ann.bookId, label, before, structuredClone(next));
     setAnnotationsByBook((prev) => {
       const m = new Map(prev);
       m.set(ann.bookId, next);
@@ -722,13 +810,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   };
 
   const handleDeleteAnnotation = async (annId: string) => {
+    const before = structuredClone(annotationsByBookRef.current.get(activeBook.id) ?? []);
     const next = await window.folioAPI.deleteAnnotation(activeBook.id, annId);
+    recordAnnotationHistory(activeBook.id, '删除批注', before, structuredClone(next));
     setAnnotationsByBook((prev) => {
       const m = new Map(prev);
       m.set(activeBook.id, next);
       return m;
     });
-    onToast('已删除批注');
+    onToast('已删除批注（Ctrl+Z 可撤回）');
   };
 
   const handleCaptureRegion = async (rect: {
@@ -862,11 +952,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const handleSaveAiToAnnotation = async (msg: AiChatMessage) => {
     const now = new Date().toISOString();
     const quoteText = msg.quote?.trim();
+    const before = structuredClone(annotationsByBookRef.current.get(activeBook.id) ?? []);
     if (quoteText) {
       const existing = activeAnnotations.find((a) => a.text.trim() === quoteText);
       if (existing) {
         const updated: Annotation = { ...existing, aiExplanation: msg.content, updatedAt: now };
         const next = await window.folioAPI.upsertAnnotation(updated);
+        recordAnnotationHistory(activeBook.id, '保存 AI 解释', before, structuredClone(next));
         setAnnotationsByBook((prev) => new Map(prev).set(activeBook.id, next));
         setActiveTab('notes');
         setFocusedAnnotationId(existing.id);
@@ -887,6 +979,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       updatedAt: now,
     };
     const next = await window.folioAPI.upsertAnnotation(ann);
+    recordAnnotationHistory(activeBook.id, '保存 AI 解释', before, structuredClone(next));
     setAnnotationsByBook((prev) => new Map(prev).set(activeBook.id, next));
     setActiveTab('notes');
     setFocusedAnnotationId(ann.id);
@@ -1292,6 +1385,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 <NotesPanel
                   annotations={activeAnnotations}
                   focusedAnnotationId={focusedAnnotationId}
+                  canUndo={activeUndoStack.length > 0}
+                  canRedo={activeRedoStack.length > 0}
+                  undoLabel={activeUndoStack[activeUndoStack.length - 1]?.label}
+                  redoLabel={activeRedoStack[activeRedoStack.length - 1]?.label}
+                  onUndo={handleUndoAnnotation}
+                  onRedo={handleRedoAnnotation}
                   onJump={(ann) => {
                     setFocusedAnnotationId(ann.id);
                     paneRefs.current.get(activeGroupId)?.jumpToAnnotation(ann);
