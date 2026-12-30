@@ -63,7 +63,18 @@ export async function streamAiExplanation(
 
   const apiMessages = [
     { role: 'system' as const, content: systemParts.join('\n\n') },
-    ...req.messages.map((m) => ({ role: m.role, content: m.content })),
+    ...req.messages.map((m) => {
+      if (m.imageDataUrl && m.role === 'user') {
+        return {
+          role: m.role,
+          content: [
+            { type: 'text' as const, text: m.content },
+            { type: 'image_url' as const, image_url: { url: m.imageDataUrl } },
+          ],
+        };
+      }
+      return { role: m.role, content: m.content };
+    }),
   ];
 
   const headers: Record<string, string> = {

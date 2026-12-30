@@ -36,22 +36,45 @@ function getThemeStyles(theme: ReaderTheme, fontSize: number) {
       : { bg: '#fffdf8', fg: '#2a241d', link: '#9d4b29' };
 
   return {
+    html: {
+      background: `${palette.bg} !important`,
+      margin: '0 !important',
+      padding: '0 !important',
+    },
     body: {
       background: `${palette.bg} !important`,
       color: `${palette.fg} !important`,
       'font-size': `${fontSize}px !important`,
-      'line-height': '1.8 !important',
+      'line-height': '1.85 !important',
       'font-family': "Georgia, 'Songti SC', 'Noto Serif SC', 'Microsoft YaHei', serif !important",
-      padding: '12px 24px !important',
+      'max-width': '760px !important',
+      margin: '0 auto !important',
+      padding: '32px 42px 80px !important',
+      'box-sizing': 'border-box !important',
+      'column-count': 'auto !important',
+      'column-width': 'auto !important',
+      'word-break': 'break-word !important',
+      'overflow-wrap': 'break-word !important',
     },
     'p, div, span, li': {
       color: `${palette.fg} !important`,
+    },
+    p: {
+      'margin-bottom': '0.9em !important',
+    },
+    img: {
+      'max-width': '100% !important',
+      height: 'auto !important',
+      display: 'block !important',
+      margin: '16px auto !important',
     },
     a: {
       color: `${palette.link} !important`,
     },
     'h1, h2, h3, h4': {
       color: `${palette.fg} !important`,
+      'line-height': '1.4 !important',
+      'margin-top': '1.4em !important',
     },
   };
 }
@@ -119,7 +142,7 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
           const rendition = epub.renderTo(containerRef.current, {
             width: '100%',
             height: '100%',
-            flow: 'paginated',
+            flow: 'scrolled-doc',
             spread: 'none',
           });
           renditionRef.current = rendition;
@@ -308,18 +331,7 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
     }
 
     return (
-      <div className="epub-container">
-        <button
-          className="epub-nav-btn prev"
-          title="上一页（←）"
-          onClick={() => {
-            onSelection(null);
-            renditionRef.current?.prev();
-          }}
-        >
-          <ChevronLeft size={20} />
-        </button>
-
+      <div className="epub-container scrolled-mode">
         <div className="epub-frame">
           {loading && <div className="loading-overlay">正在解析 EPUB 电子书…</div>}
           <div
@@ -331,17 +343,30 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
             }}
           />
         </div>
-
-        <button
-          className="epub-nav-btn next"
-          title="下一页（→）"
-          onClick={() => {
-            onSelection(null);
-            renditionRef.current?.next();
-          }}
-        >
-          <ChevronRight size={20} />
-        </button>
+        <div className="epub-chapter-bar">
+          <button
+            className="btn btn-sm"
+            title="上一章"
+            onClick={() => {
+              onSelection(null);
+              renditionRef.current?.prev();
+            }}
+          >
+            <ChevronLeft size={14} />
+            上一章
+          </button>
+          <button
+            className="btn btn-sm"
+            title="下一章"
+            onClick={() => {
+              onSelection(null);
+              renditionRef.current?.next();
+            }}
+          >
+            下一章
+            <ChevronRight size={14} />
+          </button>
+        </div>
       </div>
     );
   }

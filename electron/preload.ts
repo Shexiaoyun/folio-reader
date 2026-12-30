@@ -26,6 +26,12 @@ export interface FolioAPI {
   readPdfAsset: (kind: 'cmaps' | 'standard_fonts', name: string) => Promise<Uint8Array>;
   getOpenAtLogin: () => Promise<boolean>;
   setOpenAtLogin: (openAtLogin: boolean) => Promise<boolean>;
+  captureRegion: (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => Promise<string>;
   getSettings: () => Promise<AppSettings>;
   saveSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>;
   listAnnotations: (bookId: string) => Promise<Annotation[]>;
@@ -57,6 +63,7 @@ const api: FolioAPI = {
   readPdfAsset: (kind, name) => ipcRenderer.invoke('pdfjs:read-asset', kind, name),
   getOpenAtLogin: () => ipcRenderer.invoke('app:get-login-item'),
   setOpenAtLogin: (openAtLogin) => ipcRenderer.invoke('app:set-login-item', openAtLogin),
+  captureRegion: (rect) => ipcRenderer.invoke('app:capture-region', rect),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (partial) => ipcRenderer.invoke('settings:save', partial),
   listAnnotations: (bookId) => ipcRenderer.invoke('annotations:list', bookId),

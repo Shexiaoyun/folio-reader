@@ -177,6 +177,37 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle(
+    'app:capture-region',
+    async (
+      event,
+      rect: { x: number; y: number; width: number; height: number }
+    ) => {
+      const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+      if (!win) {
+        throw new Error('找不到主窗口');
+      }
+      const safeRect = {
+        x: Math.max(0, Math.round(rect.x)),
+        y: Math.max(0, Math.round(rect.y)),
+        width: Math.max(10, Math.round(rect.width)),
+        height: Math.max(10, Math.round(rect.height)),
+      };
+      const image = await win.webContents.capturePage(safeRect);
+      const size = image.getSize();
+      const maxDim = 1600;
+      const resized =
+        size.width > maxDim || size.height > maxDim
+          ? image.resize(
+              size.width >= size.height
+                ? { width: maxDim }
+                : { height: maxDim }
+            )
+          : image;
+      return resized.toDataURL();
+    }
+  );
+
   ipcMain.handle('settings:get', () => getSettings());
   ipcMain.handle('settings:save', (_event, partial: Partial<AppSettings>) =>
     saveSettings(partial)

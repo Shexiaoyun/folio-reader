@@ -164,6 +164,11 @@ button {
 .btn-ghost:hover:not(:disabled) {
   background: var(--bg-hover);
 }
+.btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
 .btn-icon {
   width: 32px;
   height: 32px;
@@ -503,10 +508,22 @@ button {
 .pdf-scroll {
   flex: 1;
   overflow: auto;
-  padding: 24px 24px 64px;
+  padding: 20px 24px 64px;
+}
+.pdf-scroll.hand-mode {
+  cursor: grab;
+  user-select: none;
+}
+.pdf-scroll.hand-mode.is-dragging {
+  cursor: grabbing;
+}
+.pdf-pages-column {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 18px;
+  min-width: max-content;
+  margin: 0 auto;
 }
 .pdf-page-frame {
   position: relative;
@@ -515,6 +532,17 @@ button {
   border-radius: 2px;
   line-height: 0;
   user-select: text;
+  flex-shrink: 0;
+}
+.pdf-page-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #9b958b;
+  font-size: 13px;
+  background: #faf8f4;
 }
 .pdf-page-frame canvas {
   display: block;
@@ -569,20 +597,29 @@ button {
   flex: 1;
   position: relative;
   display: flex;
-  align-items: stretch;
-  justify-content: center;
-  padding: 18px 54px;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 24px 12px;
+  gap: 10px;
   min-height: 0;
 }
 .epub-frame {
   flex: 1;
-  max-width: 980px;
+  max-width: 920px;
   width: 100%;
   background: var(--page-bg);
   box-shadow: var(--page-shadow);
   border-radius: 6px;
   overflow: hidden;
   position: relative;
+  min-height: 0;
+}
+.epub-chapter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-shrink: 0;
 }
 .epub-nav-btn {
   position: absolute;
@@ -1168,6 +1205,82 @@ button {
   color: var(--text-muted);
   font-size: 14px;
   gap: 10px;
+}
+
+.ai-msg-image {
+  max-width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  align-self: flex-start;
+}
+.ai-image-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+}
+.ai-image-preview img {
+  width: 56px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.ai-image-preview-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+/* Screenshot Overlay */
+.screenshot-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  cursor: crosshair;
+  background: rgba(15, 17, 20, 0.28);
+  user-select: none;
+}
+.screenshot-tip {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(20, 22, 26, 0.88);
+  color: #fff;
+  font-size: 12.5px;
+  pointer-events: none;
+  box-shadow: var(--shadow-md);
+}
+.screenshot-box {
+  position: fixed;
+  border: 2px solid var(--accent);
+  background: rgba(157, 75, 41, 0.12);
+  box-shadow: 0 0 0 9999px rgba(15, 17, 20, 0.35);
+  pointer-events: none;
+}
+.screenshot-size {
+  position: absolute;
+  bottom: -24px;
+  right: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(20, 22, 26, 0.88);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 @keyframes spin {

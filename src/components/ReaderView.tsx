@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookText,
+  Camera,
   ChevronLeft,
   ChevronRight,
+  Hand,
   List,
   Minus,
   Moon,
@@ -29,12 +31,13 @@ import type {
   TocItem,
 } from '../../shared/types';
 import { getFormatBadge, uid } from '../utils';
-import { PdfViewer } from './PdfViewer';
+import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
 import { EpubViewer, type EpubViewerHandle } from './EpubViewer';
 import { TextViewer } from './TextViewer';
 import { SelectionPopover } from './SelectionPopover';
 import { NotesPanel } from './NotesPanel';
 import { AiPanel } from './AiPanel';
+import { ScreenshotOverlay } from './ScreenshotOverlay';
 
 type SidebarTab = 'notes' | 'ai' | 'toc';
 
@@ -64,6 +67,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [activeTab, setActiveTab] = useState<SidebarTab>('ai');
   const [selection, setSelection] = useState<SelectionPayload | null>(null);
   const [pendingAiContext, setPendingAiContext] = useState<SelectionPayload | null>(null);
+  const [pendingImage, setPendingImage] = useState<{
+    dataUrl: string;
+    locationLabel?: string;
+  } | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [handTool, setHandTool] = useState(false);
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
   const [jumpTextAnnId, setJumpTextAnnId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -83,6 +92,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(book.totalPages ?? 0);
   const [pdfZoom, setPdfZoom] = useState<number>(1.0);
 
+  const pdfRef = useRef<PdfViewerHandle | null>(null);
   const epubRef = useRef<EpubViewerHandle | null>(null);
   const activeStreamIdRef = useRef<string | null>(null);
   const streamTargetMsgIdRef = useRef<string | null>(null);
@@ -114,6 +124,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   useEffect(() => {
     setSelection(null);
     setPendingAiContext(null);
+    setPendingImage(null);
+    setCapturing(false);
+    setHandTool(false);
     setToc([]);
     setPdfPage(book.currentPage ?? 1);
     setPdfPageInput(String(book.currentPage ?? 1));
@@ -156,30 +169,91 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     return unsubscribe;
   }, [book.id]);
 
-  // Keyboard navigation
+  const goToPdfPage = useCallback(
+    (targetPage: number) => {
+      const clamped = Math.max(
+        1,
+        pdfTotalPages > 0 ? Math.min(pdfTotalPages, targetPage) : targetPage
+      );
+      setPdfPage(clamped);
+      pdfRef.current?.scrollToPage(clamped);
+    },
+    [pdfTotalPages]
+  );
+
+  // Keyboard navigation & PDF shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        setSelection(null);
+        setCapturing(true);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (capturing) {
+          setCapturing(false);
+          return;
+        }
+        setSelection(null);
+        return;
+      }
+
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.key === 'ArrowLeft') {
+
+      if (book.format === 'pdf' && (e.ctrlKey || e.metaKey)) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          setPdfZoom((z) => Math.min(3.0, +(z + 0.15).toFixed(2)));
+          return;
+        }
+        if (e.key === '-') {
+          e.preventDefault();
+          setPdfZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)));
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          setPdfZoom(1.0);
+          return;
+        }
+      }
+
+      if (book.format === 'pdf' && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setHandTool((h) => !h);
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         if (book.format === 'pdf') {
-          setPdfPage((p) => Math.max(1, p - 1));
-        } else if (book.format === 'epub') {
+          if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+            e.preventDefault();
+            goToPdfPage(pdfPage - 1);
+          }
+        } else if (book.format === 'epub' && e.key === 'ArrowLeft') {
           epubRef.current?.prev();
         }
-      } else if (e.key === 'ArrowRight') {
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         if (book.format === 'pdf') {
-          setPdfPage((p) => (pdfTotalPages > 0 ? Math.min(pdfTotalPages, p + 1) : p + 1));
-        } else if (book.format === 'epub') {
+          e.preventDefault();
+          goToPdfPage(pdfPage + 1);
+        } else if (book.format === 'epub' && e.key === 'ArrowRight') {
           epubRef.current?.next();
         }
-      } else if (e.key === 'Escape') {
-        setSelection(null);
+      } else if (e.key === 'Home' && book.format === 'pdf') {
+        e.preventDefault();
+        goToPdfPage(1);
+      } else if (e.key === 'End' && book.format === 'pdf' && pdfTotalPages > 0) {
+        e.preventDefault();
+        goToPdfPage(pdfTotalPages);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [book.format, pdfTotalPages]);
+  }, [book.format, pdfPage, pdfTotalPages, capturing, goToPdfPage]);
 
   const scheduleBookUpdate = useCallback(
     (patch: Partial<BookRecord>) => {
@@ -269,7 +343,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const handleJumpToAnnotation = (ann: Annotation) => {
     setFocusedAnnotationId(ann.id);
     if (book.format === 'pdf' && ann.location.page) {
-      setPdfPage(ann.location.page);
+      goToPdfPage(ann.location.page);
     } else if (book.format === 'epub' && ann.location.cfi) {
       epubRef.current?.goTo(ann.location.cfi);
     } else if (book.format === 'txt' || book.format === 'md') {
@@ -278,16 +352,40 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   };
 
+  const handleCaptureRegion = async (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => {
+    setCapturing(false);
+    // Wait one animation frame so overlay mask disappears before capturePage
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    try {
+      const dataUrl = await window.folioAPI.captureRegion(rect);
+      const locationLabel =
+        book.format === 'pdf' ? `第 ${pdfPage} 页` : undefined;
+      setPendingImage({ dataUrl, locationLabel });
+      setSidebarOpen(true);
+      setActiveTab('ai');
+      onToast('已截图，可输入问题发送给 AI', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '截图失败', 'error');
+    }
+  };
+
   const handleSendAi = async (prompt: string, overrideContext?: SelectionPayload | null) => {
     if (isStreaming) return;
     const ctx = overrideContext !== undefined ? overrideContext : pendingAiContext;
+    const img = overrideContext !== undefined ? null : pendingImage;
 
     const userMsg: AiChatMessage = {
       id: uid(),
       role: 'user',
       content: prompt,
       quote: ctx?.text,
-      locationLabel: ctx?.location.label,
+      imageDataUrl: img?.dataUrl,
+      locationLabel: ctx?.location.label ?? img?.locationLabel,
       createdAt: new Date().toISOString(),
     };
 
@@ -296,7 +394,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       role: 'assistant',
       content: '',
       quote: ctx?.text,
-      locationLabel: ctx?.location.label,
+      locationLabel: ctx?.location.label ?? img?.locationLabel,
       createdAt: new Date().toISOString(),
       isStreaming: true,
     };
@@ -306,6 +404,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     streamTargetMsgIdRef.current = assistantMsg.id;
     setIsStreaming(true);
     setPendingAiContext(null);
+    if (img) setPendingImage(null);
 
     const historyForApi = [
       ...messagesRef.current
@@ -318,6 +417,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       {
         role: 'user' as const,
         content: ctx?.text ? `【引用原文：${ctx.text}】\n${prompt}` : prompt,
+        imageDataUrl: img?.dataUrl,
       },
     ];
 
@@ -334,7 +434,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       messages: historyForApi,
       selectedText: ctx?.text,
       context: ctx?.context,
-      locationLabel: ctx?.location.label,
+      locationLabel: ctx?.location.label ?? img?.locationLabel,
     });
   };
 
@@ -464,7 +564,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   // Sync TextViewer TOC jumping
   const handleTocJump = (item: TocItem) => {
     if (book.format === 'pdf' && item.page) {
-      setPdfPage(item.page);
+      goToPdfPage(item.page);
     } else if (book.format === 'epub' && item.href) {
       epubRef.current?.goTo(item.href);
     } else if ((book.format === 'txt' || book.format === 'md') && item.href) {
@@ -522,7 +622,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
-                onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                title="上一页（PageUp / ←）"
+                onClick={() => goToPdfPage(pdfPage - 1)}
                 disabled={pdfPage <= 1}
               >
                 <ChevronLeft size={15} />
@@ -534,7 +635,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 onBlur={() => {
                   const n = parseInt(pdfPageInput, 10);
                   if (Number.isFinite(n) && n >= 1) {
-                    setPdfPage(Math.min(pdfTotalPages || n, n));
+                    goToPdfPage(n);
                   } else {
                     setPdfPageInput(String(pdfPage));
                   }
@@ -543,7 +644,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   if (e.key === 'Enter') {
                     const n = parseInt(pdfPageInput, 10);
                     if (Number.isFinite(n) && n >= 1) {
-                      setPdfPage(Math.min(pdfTotalPages || n, n));
+                      goToPdfPage(n);
                     }
                   }
                 }}
@@ -551,32 +652,42 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               <span className="page-total">/ {pdfTotalPages || '-'}</span>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
-                onClick={() =>
-                  setPdfPage((p) =>
-                    pdfTotalPages > 0 ? Math.min(pdfTotalPages, p + 1) : p + 1
-                  )
-                }
+                title="下一页（PageDown / →）"
+                onClick={() => goToPdfPage(pdfPage + 1)}
                 disabled={pdfTotalPages > 0 && pdfPage >= pdfTotalPages}
               >
                 <ChevronRight size={15} />
               </button>
-              <span style={{ width: 8 }} />
+              <span style={{ width: 6 }} />
               <button
                 className="btn btn-ghost btn-icon btn-sm"
-                title="缩小"
-                onClick={() => setPdfZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
+                title="缩小（Ctrl+- / Ctrl+滚轮）"
+                onClick={() => setPdfZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}
               >
                 <ZoomOut size={15} />
               </button>
-              <span className="page-total" style={{ minWidth: 38, textAlign: 'center' }}>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ minWidth: 46, padding: '0 4px', fontSize: 12 }}
+                title="重置缩放（Ctrl+0）"
+                onClick={() => setPdfZoom(1.0)}
+              >
                 {Math.round(pdfZoom * 100)}%
-              </span>
+              </button>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
-                title="放大"
-                onClick={() => setPdfZoom((z) => Math.min(2.2, +(z + 0.15).toFixed(2)))}
+                title="放大（Ctrl++ / Ctrl+滚轮）"
+                onClick={() => setPdfZoom((z) => Math.min(3.0, +(z + 0.15).toFixed(2)))}
               >
                 <ZoomIn size={15} />
+              </button>
+              <span style={{ width: 4 }} />
+              <button
+                className={`btn btn-ghost btn-icon btn-sm ${handTool ? 'active' : ''}`}
+                title="抓手工具（H 切换，或按住空格键临时拖动）"
+                onClick={() => setHandTool((h) => !h)}
+              >
+                <Hand size={15} />
               </button>
             </>
           )}
@@ -607,6 +718,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
 
         <div className="topbar-right">
+          <button
+            className={`btn btn-ghost btn-sm ${capturing ? 'active' : ''}`}
+            title="框选截图发给 AI（快捷键 Ctrl+Shift+S）"
+            onClick={() => {
+              setSelection(null);
+              setCapturing((c) => !c);
+            }}
+          >
+            <Camera size={14} />
+            截图问 AI
+          </button>
           <button
             className="btn btn-ghost btn-icon btn-sm"
             title="切换主题（暖纸 / 纯白 / 夜间）"
@@ -641,10 +763,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         <div className="reader-stage">
           {book.format === 'pdf' && (
             <PdfViewer
+              ref={pdfRef}
               book={book}
               annotations={annotations}
-              page={pdfPage}
+              initialPage={book.currentPage ?? 1}
               zoom={pdfZoom}
+              handTool={handTool}
+              onZoomChange={setPdfZoom}
               onDocumentLoaded={(info) => {
                 setPdfTotalPages(info.totalPages);
                 setToc(info.toc);
@@ -743,9 +868,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               <AiPanel
                 messages={messages}
                 pendingContext={pendingAiContext}
+                pendingImage={pendingImage}
                 isStreaming={isStreaming}
                 modelName={settings.ai.model}
                 onClearPendingContext={() => setPendingAiContext(null)}
+                onClearPendingImage={() => setPendingImage(null)}
                 onSend={(prompt) => handleSendAi(prompt)}
                 onAbort={() => {
                   if (activeStreamIdRef.current) {
@@ -759,6 +886,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 onSaveToAnnotation={handleSaveAiToAnnotation}
                 onPushToTrilium={handlePushAiToTrilium}
                 onOpenSettings={onOpenSettings}
+                onStartScreenshot={() => {
+                  setSelection(null);
+                  setCapturing(true);
+                }}
               />
             )}
 
@@ -789,6 +920,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           </aside>
         )}
       </div>
+
+      {capturing && (
+        <ScreenshotOverlay
+          onCapture={handleCaptureRegion}
+          onCancel={() => setCapturing(false)}
+        />
+      )}
 
       {selection && (
         <SelectionPopover

@@ -99,6 +99,7 @@ export interface AiChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   quote?: string;
+  imageDataUrl?: string;
   locationLabel?: string;
   annotationId?: string;
   createdAt: string;
@@ -110,7 +111,11 @@ export interface AiStreamRequest {
   requestId: string;
   bookId: string;
   bookTitle: string;
-  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant' | 'system';
+    content: string;
+    imageDataUrl?: string;
+  }>;
   selectedText?: string;
   context?: string;
   locationLabel?: string;

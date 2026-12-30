@@ -14,15 +14,18 @@ import type { AiChatMessage, SelectionPayload } from '../../shared/types';
 interface AiPanelProps {
   messages: AiChatMessage[];
   pendingContext: SelectionPayload | null;
+  pendingImage: { dataUrl: string; locationLabel?: string } | null;
   isStreaming: boolean;
   modelName: string;
   onClearPendingContext: () => void;
+  onClearPendingImage: () => void;
   onSend: (prompt: string) => void;
   onAbort: () => void;
   onClearHistory: () => void;
   onSaveToAnnotation: (msg: AiChatMessage) => void;
   onPushToTrilium: (msg: AiChatMessage) => void;
   onOpenSettings: () => void;
+  onStartScreenshot: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -36,15 +39,18 @@ const QUICK_PROMPTS = [
 export const AiPanel: React.FC<AiPanelProps> = ({
   messages,
   pendingContext,
+  pendingImage,
   isStreaming,
   modelName,
   onClearPendingContext,
+  onClearPendingImage,
   onSend,
   onAbort,
   onClearHistory,
   onSaveToAnnotation,
   onPushToTrilium,
   onOpenSettings,
+  onStartScreenshot,
 }) => {
   const [input, setInput] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -55,9 +61,12 @@ export const AiPanel: React.FC<AiPanelProps> = ({
 
   const handleSend = () => {
     const text = input.trim();
-    if (!text && !pendingContext) return;
+    if (!text && !pendingContext && !pendingImage) return;
     onSend(
-      text || '请结合上下文，深入浅出地解释这段文字的核心含义。'
+      text ||
+        (pendingImage
+          ? '请识别并结合上下文，清晰解释这张截图中的文字、公式或图表内容。'
+          : '请结合上下文，深入浅出地解释这段文字的核心含义。')
     );
     setInput('');
   };
@@ -128,6 +137,14 @@ export const AiPanel: React.FC<AiPanelProps> = ({
                 msg.role === 'user' ? 'ai-msg-user' : 'ai-msg-assistant'
               }`}
             >
+              {msg.imageDataUrl && (
+                <img
+                  src={msg.imageDataUrl}
+                  alt="截图"
+                  className="ai-msg-image"
+                />
+              )}
+
               {msg.quote && (
                 <div className="ai-msg-quote">
                   {msg.locationLabel ? `[${msg.locationLabel}] ` : ''}
@@ -179,6 +196,25 @@ export const AiPanel: React.FC<AiPanelProps> = ({
       </div>
 
       <div className="ai-composer">
+        {pendingImage && (
+          <div className="ai-image-preview">
+            <img src={pendingImage.dataUrl} alt="待发送截图" />
+            <div className="ai-image-preview-meta">
+              <span>已截取区域{pendingImage.locationLabel ? `（${pendingImage.locationLabel}）` : ''}</span>
+              <span style={{ color: 'var(--text-subtle)', fontSize: 11 }}>
+                需支持视觉的多模态模型（如 GPT-4o / Gemini / Qwen-VL）
+              </span>
+            </div>
+            <button
+              className="btn btn-ghost btn-icon btn-sm"
+              style={{ width: 22, height: 22, flexShrink: 0 }}
+              onClick={onClearPendingImage}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
         {pendingContext && (
           <div className="ai-context-chip">
             <span>
@@ -196,6 +232,14 @@ export const AiPanel: React.FC<AiPanelProps> = ({
         )}
 
         <div className="ai-presets">
+          <button
+            className="preset-pill"
+            disabled={isStreaming}
+            onClick={onStartScreenshot}
+            title="快捷键 Ctrl+Shift+S"
+          >
+            截图提问
+          </button>
           {QUICK_PROMPTS.map((q) => (
             <button
               key={q.label}
