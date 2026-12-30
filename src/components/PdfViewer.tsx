@@ -9,6 +9,7 @@ import {
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker';
 import type {
   Annotation,
+  BookIndexEntry,
   BookRecord,
   HighlightRect,
   SelectionPayload,
@@ -36,6 +37,8 @@ class IpcStandardFontDataFactory {
 
 export interface PdfViewerHandle {
   scrollToPage: (pageNumber: number, behavior?: ScrollBehavior) => void;
+  getPageText: (pageNumber: number) => Promise<string>;
+  buildBookIndex: () => Promise<BookIndexEntry[]>;
 }
 
 interface PdfViewerProps {
@@ -383,7 +386,56 @@ export const PdfViewer = React.forwardRef<PdfViewerHandle, PdfViewerProps>(
       lastReportedPageRef.current = pageNum;
     }, []);
 
-    useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage]);
+    const getPageText = useCallback(
+      async (pageNum: number): Promise<string> => {
+        if (!pdfDoc) return '';
+        const safe = Math.max(1, Math.min(pdfDoc.numPages, pageNum));
+        try {
+          const p = await pdfDoc.getPage(safe);
+          const tc = await p.getTextContent();
+          return tc.items
+            .map((item) => ('str' in item ? item.str : ''))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        } catch {
+          return '';
+        }
+      },
+      [pdfDoc]
+    );
+
+    const buildBookIndex = useCallback(async (): Promise<BookIndexEntry[]> => {
+      if (!pdfDoc) return [];
+      const limit = Math.min(pdfDoc.numPages, 500);
+      const entries: BookIndexEntry[] = [];
+      for (let i = 1; i <= limit; i++) {
+        try {
+          const p = await pdfDoc.getPage(i);
+          const tc = await p.getTextContent();
+          const text = tc.items
+            .map((item) => ('str' in item ? item.str : ''))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (text) {
+            entries.push({ index: i, label: `第 ${i} 页`, text });
+          }
+        } catch {
+          // skip unreadable page
+        }
+        if (i % 10 === 0) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      return entries;
+    }, [pdfDoc]);
+
+    useImperativeHandle(
+      ref,
+      () => ({ scrollToPage, getPageText, buildBookIndex }),
+      [scrollToPage, getPageText, buildBookIndex]
+    );
 
     const annotationsByPage = useMemo(() => {
       const map = new Map<number, Annotation[]>();

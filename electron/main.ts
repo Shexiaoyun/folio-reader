@@ -6,6 +6,7 @@ import type {
   AiStreamRequest,
   Annotation,
   AppSettings,
+  BookIndexEntry,
   BookRecord,
   TriliumSettings,
 } from '../shared/types';
@@ -23,6 +24,7 @@ import {
   upsertAnnotation,
 } from './storage';
 import { abortAiStream, streamAiExplanation } from './ai-service';
+import { buildTextEntriesFromRaw, setBookIndex } from './book-index';
 import {
   exportBookNotesToTrilium,
   pushAnnotationToTrilium,
@@ -225,6 +227,20 @@ function registerIpcHandlers(): void {
   ipcMain.handle('chats:save', (_event, bookId: string, messages: AiChatMessage[]) =>
     saveChats(bookId, messages)
   );
+
+  ipcMain.handle(
+    'books:set-index',
+    (_event, bookId: string, title: string, entries: BookIndexEntry[]) => {
+      setBookIndex(bookId, title, entries);
+      return entries.length;
+    }
+  );
+
+  ipcMain.handle('books:index-text', async (_event, bookId: string, title: string, rawText: string) => {
+    const entries = buildTextEntriesFromRaw(rawText);
+    setBookIndex(bookId, title, entries);
+    return entries.length;
+  });
 
   ipcMain.handle('ai:stream', async (event, req: AiStreamRequest) => {
     const settings = await getSettings();

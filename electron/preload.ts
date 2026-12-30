@@ -5,6 +5,7 @@ import type {
   AiStreamRequest,
   Annotation,
   AppSettings,
+  BookIndexEntry,
   BookRecord,
   TriliumPushResult,
   TriliumSettings,
@@ -39,6 +40,12 @@ export interface FolioAPI {
   deleteAnnotation: (bookId: string, annotationId: string) => Promise<Annotation[]>;
   listChats: (bookId: string) => Promise<AiChatMessage[]>;
   saveChats: (bookId: string, messages: AiChatMessage[]) => Promise<void>;
+  setBookIndex: (
+    bookId: string,
+    title: string,
+    entries: BookIndexEntry[]
+  ) => Promise<number>;
+  indexRawBookText: (bookId: string, title: string, rawText: string) => Promise<number>;
   startAiStream: (req: AiStreamRequest) => Promise<void>;
   abortAiStream: (requestId: string) => Promise<void>;
   onAiChunk: (callback: (event: AiStreamChunkEvent) => void) => () => void;
@@ -72,6 +79,10 @@ const api: FolioAPI = {
     ipcRenderer.invoke('annotations:delete', bookId, annotationId),
   listChats: (bookId) => ipcRenderer.invoke('chats:list', bookId),
   saveChats: (bookId, messages) => ipcRenderer.invoke('chats:save', bookId, messages),
+  setBookIndex: (bookId, title, entries) =>
+    ipcRenderer.invoke('books:set-index', bookId, title, entries),
+  indexRawBookText: (bookId, title, rawText) =>
+    ipcRenderer.invoke('books:index-text', bookId, title, rawText),
   startAiStream: (req) => ipcRenderer.invoke('ai:stream', req),
   abortAiStream: (requestId) => ipcRenderer.invoke('ai:abort', requestId),
   onAiChunk: (callback) => {

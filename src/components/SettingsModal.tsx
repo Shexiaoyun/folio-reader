@@ -1,12 +1,38 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, X, XCircle } from 'lucide-react';
-import type { AppSettings, TriliumTestResult } from '../../shared/types';
+import type { AiAgentIntensity, AppSettings, TriliumTestResult } from '../../shared/types';
 
 interface SettingsModalProps {
   settings: AppSettings;
   onSave: (next: AppSettings) => Promise<void>;
   onClose: () => void;
 }
+
+const INTENSITY_OPTIONS: Array<{
+  value: AiAgentIntensity;
+  title: string;
+  badge: string;
+  desc: string;
+}> = [
+  {
+    value: 'low',
+    title: '低强度',
+    badge: '省 Token',
+    desc: '只将当前选中文本/截图交给 AI 解释，响应最快、Token 消耗最低。',
+  },
+  {
+    value: 'medium',
+    title: '中强度',
+    badge: '整页精读',
+    desc: '将当前整页 / 当前章节正文一并交给 AI，结合上下文做出更准确的解释。',
+  },
+  {
+    value: 'high',
+    title: '高强度',
+    badge: 'Agent 检索',
+    desc: 'AI 以 Agent 方式在全书中主动检索并阅读相关页/段落交叉印证，消耗较高 Token。',
+  },
+];
 
 const AI_PRESETS = [
   { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
@@ -149,6 +175,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span className="form-hint">
                 API Key 仅保存在本机用户目录的 settings.json 中，请求由 Electron 主进程直连发出。
               </span>
+            </div>
+
+            <div className="form-field">
+              <label className="form-label">AI Agent 强度（上下文与检索深度）</label>
+              <div className="intensity-grid">
+                {INTENSITY_OPTIONS.map((opt) => {
+                  const selected = (draft.ai.agentIntensity ?? 'medium') === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`intensity-card ${selected ? 'selected' : ''}`}
+                      onClick={() =>
+                        setDraft((d) => ({
+                          ...d,
+                          ai: { ...d.ai, agentIntensity: opt.value },
+                        }))
+                      }
+                    >
+                      <div className="intensity-card-top">
+                        <span className="intensity-title">{opt.title}</span>
+                        <span className="intensity-badge">{opt.badge}</span>
+                      </div>
+                      <span className="intensity-desc">{opt.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="form-field">

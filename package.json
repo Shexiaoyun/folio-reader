@@ -9,7 +9,7 @@
     "build:main": "tsc -p tsconfig.main.json",
     "build": "npm run build:renderer && npm run build:main",
     "dist": "npm run build && electron-builder --win",
-    "dist:dir": "npm run build && electron-builder --win dir",
+    "dist:dir": "npm run build && electron-builder --win dir --config.electronDist=node_modules/electron/dist",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "start": "npm run build && electron .",
     "dev": "node scripts/dev.mjs"

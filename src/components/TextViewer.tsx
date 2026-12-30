@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import type {
   Annotation,
@@ -7,6 +7,10 @@ import type {
   TocItem,
 } from '../../shared/types';
 import { escapeRegExp, getHighlightMeta } from '../utils';
+
+export interface TextViewerHandle {
+  getCurrentSectionText: () => string;
+}
 
 interface TextViewerProps {
   book: BookRecord;
@@ -26,22 +30,44 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;');
 }
 
-export const TextViewer: React.FC<TextViewerProps> = ({
-  book,
-  annotations,
-  fontSize,
-  jumpTargetId,
-  onDocumentLoaded,
-  onProgressChange,
-  onSelection,
-  onClickAnnotation,
-}) => {
-  const [content, setContent] = useState<string>('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const paperRef = useRef<HTMLDivElement | null>(null);
-  const restoredScrollRef = useRef(false);
+export const TextViewer = React.forwardRef<TextViewerHandle, TextViewerProps>(
+  (
+    {
+      book,
+      annotations,
+      fontSize,
+      jumpTargetId,
+      onDocumentLoaded,
+      onProgressChange,
+      onSelection,
+      onClickAnnotation,
+    },
+    ref
+  ) => {
+    const [content, setContent] = useState<string>('');
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const paperRef = useRef<HTMLDivElement | null>(null);
+    const restoredScrollRef = useRef(false);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        getCurrentSectionText: () => {
+          if (!content) return '';
+          const el = scrollRef.current;
+          const ratio = el
+            ? el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
+            : 0;
+          const center = Math.floor(ratio * content.length);
+          const start = Math.max(0, center - 2500);
+          const end = Math.min(content.length, center + 3500);
+          return content.slice(start, end);
+        },
+      }),
+      [content]
+    );
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +80,7 @@ export const TextViewer: React.FC<TextViewerProps> = ({
         const text = await window.folioAPI.readBookText(book.filePath);
         if (cancelled) return;
         setContent(text);
+        window.folioAPI.indexRawBookText(book.id, book.title, text).catch(() => {});
 
         // Extract headings for TOC (Markdown or TXT chapter lines)
         const toc: TocItem[] = [];
@@ -241,4 +268,7 @@ export const TextViewer: React.FC<TextViewerProps> = ({
       />
     </div>
   );
-};
+  }
+);
+
+TextViewer.displayName = 'TextViewer';

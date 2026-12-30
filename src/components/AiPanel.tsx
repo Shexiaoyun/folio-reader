@@ -9,13 +9,15 @@ import {
   X,
 } from 'lucide-react';
 import { marked } from 'marked';
-import type { AiChatMessage, SelectionPayload } from '../../shared/types';
+import type { AiAgentIntensity, AiChatMessage, SelectionPayload } from '../../shared/types';
 
 interface AiPanelProps {
   messages: AiChatMessage[];
   pendingContext: SelectionPayload | null;
   pendingImage: { dataUrl: string; locationLabel?: string } | null;
   isStreaming: boolean;
+  agentStatus: string | null;
+  agentIntensity: AiAgentIntensity;
   modelName: string;
   onClearPendingContext: () => void;
   onClearPendingImage: () => void;
@@ -36,11 +38,19 @@ const QUICK_PROMPTS = [
   { label: '批判思考', prompt: '这段观点有哪些潜在前提、局限性或值得进一步思考的反例？' },
 ];
 
+const INTENSITY_LABEL: Record<AiAgentIntensity, string> = {
+  low: '低强度',
+  medium: '中强度',
+  high: '高强度 Agent',
+};
+
 export const AiPanel: React.FC<AiPanelProps> = ({
   messages,
   pendingContext,
   pendingImage,
   isStreaming,
+  agentStatus,
+  agentIntensity,
   modelName,
   onClearPendingContext,
   onClearPendingImage,
@@ -90,9 +100,19 @@ export const AiPanel: React.FC<AiPanelProps> = ({
           flexShrink: 0,
         }}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-          <Sparkles size={13} style={{ color: 'var(--accent)' }} />
-          {modelName ? `模型：${modelName}` : '未配置模型'}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <Sparkles size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {modelName ? modelName : '未配置模型'}
+          </span>
+          <button
+            type="button"
+            className={`intensity-pill intensity-${agentIntensity}`}
+            title="点击前往设置切换 AI Agent 强度"
+            onClick={onOpenSettings}
+          >
+            {INTENSITY_LABEL[agentIntensity] ?? '中强度'}
+          </button>
         </span>
         <div style={{ display: 'flex', gap: 4 }}>
           <button
@@ -154,6 +174,10 @@ export const AiPanel: React.FC<AiPanelProps> = ({
 
               {msg.role === 'assistant' ? (
                 <>
+                  {msg.isStreaming && agentStatus && (
+                    <div className="ai-status-bar">{agentStatus}</div>
+                  )}
+
                   {msg.content ? (
                     <div
                       className="ai-msg-markdown"
@@ -162,6 +186,17 @@ export const AiPanel: React.FC<AiPanelProps> = ({
                   ) : msg.isStreaming ? (
                     <span style={{ color: 'var(--text-subtle)' }}>思考中…</span>
                   ) : null}
+
+                  {!msg.isStreaming && msg.sources && msg.sources.length > 0 && (
+                    <div className="ai-sources">
+                      <span>已参考：</span>
+                      {msg.sources.map((src) => (
+                        <span key={src} className="ai-source-chip">
+                          {src}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   {msg.error && <div className="ai-error">{msg.error}</div>}
 

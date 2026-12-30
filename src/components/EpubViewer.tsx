@@ -3,6 +3,7 @@ import ePub, { type Book, type Rendition } from 'epubjs';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type {
   Annotation,
+  BookIndexEntry,
   BookRecord,
   ReaderTheme,
   SelectionPayload,
@@ -14,6 +15,8 @@ export interface EpubViewerHandle {
   prev: () => void;
   next: () => void;
   goTo: (target: string) => void;
+  getCurrentChapterText: () => string;
+  buildBookIndex: () => Promise<BookIndexEntry[]>;
 }
 
 interface EpubViewerProps {
@@ -116,6 +119,58 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       goTo: (target: string) => {
         onSelection(null);
         renditionRef.current?.display(target);
+      },
+      getCurrentChapterText: () => {
+        try {
+          const iframe = containerRef.current?.querySelector('iframe');
+          const text = iframe?.contentDocument?.body?.innerText || '';
+          return text.replace(/\s+/g, ' ').trim();
+        } catch {
+          return '';
+        }
+      },
+      buildBookIndex: async (): Promise<BookIndexEntry[]> => {
+        const epub = bookRef.current;
+        if (!epub) return [];
+        const entries: BookIndexEntry[] = [];
+        try {
+          const spine = epub.spine as unknown as {
+            items?: Array<{
+              href?: string;
+              load?: (req: unknown) => Promise<Document | HTMLElement>;
+              unload?: () => void;
+            }>;
+          };
+          const items = spine.items ?? [];
+          for (let i = 0; i < Math.min(items.length, 200); i++) {
+            const item = items[i];
+            if (!item?.load) continue;
+            try {
+              const doc = await item.load(epub.load.bind(epub));
+              const text = (
+                (doc as Document)?.body?.innerText ||
+                (doc as Document)?.body?.textContent ||
+                (doc as HTMLElement)?.textContent ||
+                ''
+              )
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (text.length > 20) {
+                entries.push({
+                  index: i + 1,
+                  label: `第 ${i + 1} 节`,
+                  text,
+                });
+              }
+              item.unload?.();
+            } catch {
+              // ignore section error
+            }
+          }
+        } catch {
+          // ignore spine error
+        }
+        return entries;
       },
     }));
 

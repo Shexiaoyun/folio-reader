@@ -69,12 +69,15 @@ export interface TocItem {
   children?: TocItem[];
 }
 
+export type AiAgentIntensity = 'low' | 'medium' | 'high';
+
 export interface AiSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
   systemPrompt: string;
   temperature: number;
+  agentIntensity: AiAgentIntensity;
 }
 
 export interface TriliumSettings {
@@ -102,9 +105,16 @@ export interface AiChatMessage {
   imageDataUrl?: string;
   locationLabel?: string;
   annotationId?: string;
+  sources?: string[];
   createdAt: string;
   isStreaming?: boolean;
   error?: string;
+}
+
+export interface BookIndexEntry {
+  index: number; // 1-based page or chapter index
+  label: string;
+  text: string;
 }
 
 export interface AiStreamRequest {
@@ -118,6 +128,8 @@ export interface AiStreamRequest {
   }>;
   selectedText?: string;
   context?: string;
+  pageText?: string;
+  currentPageNumber?: number;
   locationLabel?: string;
 }
 
@@ -125,6 +137,8 @@ export interface AiStreamChunkEvent {
   requestId: string;
   delta: string;
   done: boolean;
+  status?: string;
+  sources?: string[];
   error?: string;
 }
 
@@ -160,6 +174,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     systemPrompt:
       '你是一位耐心的深度阅读助手。用户会选中书籍中的某段文字向你提问。请结合上下文和书籍主题，用清晰、准确的中文进行解释，必要时拆解术语、补充背景或给出通俗例子。保持回答结构清晰、重点突出。',
     temperature: 0.4,
+    agentIntensity: 'medium',
   },
   trilium: {
     enabled: false,

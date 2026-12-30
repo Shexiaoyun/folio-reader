@@ -1283,6 +1283,106 @@ button {
   white-space: nowrap;
 }
 
+.intensity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.intensity-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 5px;
+  padding: 10px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-surface);
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.intensity-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.intensity-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.intensity-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.intensity-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.intensity-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+}
+.intensity-card.selected .intensity-badge {
+  background: var(--accent);
+  color: #fff;
+}
+.intensity-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.intensity-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.intensity-pill.intensity-medium {
+  color: var(--accent);
+  border-color: rgba(157, 75, 41, 0.35);
+  background: var(--accent-soft);
+}
+.intensity-pill.intensity-high {
+  color: #fff;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.ai-status-bar {
+  font-size: 11.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 6px;
+  padding: 5px 8px;
+  margin-bottom: 4px;
+}
+.ai-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-subtle);
+  margin-top: 2px;
+}
+.ai-source-chip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

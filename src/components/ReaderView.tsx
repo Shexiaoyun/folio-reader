@@ -33,7 +33,7 @@ import type {
 import { getFormatBadge, uid } from '../utils';
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
 import { EpubViewer, type EpubViewerHandle } from './EpubViewer';
-import { TextViewer } from './TextViewer';
+import { TextViewer, type TextViewerHandle } from './TextViewer';
 import { SelectionPopover } from './SelectionPopover';
 import { NotesPanel } from './NotesPanel';
 import { AiPanel } from './AiPanel';
@@ -76,6 +76,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
   const [jumpTextAnnId, setJumpTextAnnId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [exportingAll, setExportingAll] = useState(false);
 
@@ -94,6 +95,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const pdfRef = useRef<PdfViewerHandle | null>(null);
   const epubRef = useRef<EpubViewerHandle | null>(null);
+  const textRef = useRef<TextViewerHandle | null>(null);
+  const indexedBookIdRef = useRef<string | null>(null);
   const activeStreamIdRef = useRef<string | null>(null);
   const streamTargetMsgIdRef = useRef<string | null>(null);
   const messagesRef = useRef<AiChatMessage[]>([]);
@@ -127,6 +130,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     setPendingImage(null);
     setCapturing(false);
     setHandTool(false);
+    setAgentStatus(null);
+    indexedBookIdRef.current = null;
     setToc([]);
     setPdfPage(book.currentPage ?? 1);
     setPdfPageInput(String(book.currentPage ?? 1));
@@ -167,12 +172,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       const targetMsgId = streamTargetMsgIdRef.current;
       if (!targetMsgId) return;
 
+      if (event.status !== undefined) {
+        setAgentStatus(event.status || null);
+      }
+
       setMessages((prev) => {
         const next = prev.map((m) => {
           if (m.id !== targetMsgId) return m;
           return {
             ...m,
             content: event.delta ? m.content + event.delta : m.content,
+            sources: event.sources ?? m.sources,
             isStreaming: !event.done,
             error: event.error || m.error,
           };
@@ -186,6 +196,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (event.done) {
         activeStreamIdRef.current = null;
         streamTargetMsgIdRef.current = null;
+        setAgentStatus(null);
         setIsStreaming(false);
       }
     });
@@ -427,13 +438,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     activeStreamIdRef.current = requestId;
     streamTargetMsgIdRef.current = assistantMsg.id;
     setIsStreaming(true);
+    setAgentStatus(null);
     setPendingAiContext(null);
     if (img) setPendingImage(null);
+
+    const intensity = settings.ai.agentIntensity ?? 'medium';
+    const historyLimit = intensity === 'low' ? 4 : 10;
 
     const historyForApi = [
       ...messagesRef.current
         .filter((m) => !m.error && m.content.trim())
-        .slice(-10)
+        .slice(-historyLimit)
         .map((m) => ({
           role: m.role,
           content: m.quote ? `【引用原文：${m.quote}】\n${m.content}` : m.content,
@@ -451,13 +466,48 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       return next;
     });
 
+    let pageText: string | undefined;
+    const currentPageNum = book.format === 'pdf' ? ctx?.location.page ?? pdfPage : undefined;
+    if (intensity === 'medium' || intensity === 'high') {
+      if (book.format === 'pdf' && pdfRef.current) {
+        setAgentStatus('正在读取当前页正文…');
+        pageText = await pdfRef.current.getPageText(currentPageNum || 1);
+      } else if (book.format === 'epub' && epubRef.current) {
+        pageText = epubRef.current.getCurrentChapterText();
+      } else if ((book.format === 'txt' || book.format === 'md') && textRef.current) {
+        pageText = textRef.current.getCurrentSectionText();
+      }
+    }
+
+    if (intensity === 'high' && indexedBookIdRef.current !== book.id) {
+      if (book.format === 'pdf' && pdfRef.current) {
+        setAgentStatus('首次使用高强度 Agent，正在为整本 PDF 建立检索索引…');
+        const entries = await pdfRef.current.buildBookIndex();
+        if (entries.length > 0) {
+          await window.folioAPI.setBookIndex(book.id, book.title, entries);
+          indexedBookIdRef.current = book.id;
+        }
+      } else if (book.format === 'epub' && epubRef.current) {
+        setAgentStatus('首次使用高强度 Agent，正在为整本 EPUB 建立检索索引…');
+        const entries = await epubRef.current.buildBookIndex();
+        if (entries.length > 0) {
+          await window.folioAPI.setBookIndex(book.id, book.title, entries);
+          indexedBookIdRef.current = book.id;
+        }
+      } else {
+        indexedBookIdRef.current = book.id;
+      }
+    }
+
     await window.folioAPI.startAiStream({
       requestId,
       bookId: book.id,
       bookTitle: book.title,
       messages: historyForApi,
       selectedText: ctx?.text,
-      context: ctx?.context,
+      context: intensity === 'low' ? undefined : ctx?.context,
+      pageText,
+      currentPageNumber: currentPageNum,
       locationLabel: ctx?.location.label ?? img?.locationLabel,
     });
   };
@@ -838,6 +888,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
           {(book.format === 'txt' || book.format === 'md') && (
             <TextViewer
+              ref={textRef}
               book={book}
               annotations={annotations}
               fontSize={settings.fontSize}
@@ -894,6 +945,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 pendingContext={pendingAiContext}
                 pendingImage={pendingImage}
                 isStreaming={isStreaming}
+                agentStatus={agentStatus}
+                agentIntensity={settings.ai.agentIntensity ?? 'medium'}
                 modelName={settings.ai.model}
                 onClearPendingContext={() => setPendingAiContext(null)}
                 onClearPendingImage={() => setPendingImage(null)}
