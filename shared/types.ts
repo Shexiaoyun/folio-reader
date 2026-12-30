@@ -95,6 +95,7 @@ export interface AppSettings {
   trilium: TriliumSettings;
   theme: ReaderTheme;
   fontSize: number;
+  sidebarWidth: number;
 }
 
 export interface AiChatMessage {
@@ -187,4 +188,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   theme: 'paper',
   fontSize: 16,
+  sidebarWidth: 400,
 };

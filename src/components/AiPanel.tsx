@@ -28,6 +28,7 @@ interface AiPanelProps {
   onPushToTrilium: (msg: AiChatMessage) => void;
   onOpenSettings: () => void;
   onStartScreenshot: () => void;
+  onChangeIntensity: (intensity: AiAgentIntensity) => void;
 }
 
 const QUICK_PROMPTS = [
@@ -43,6 +44,16 @@ const INTENSITY_LABEL: Record<AiAgentIntensity, string> = {
   medium: '中强度',
   high: '高强度 Agent',
 };
+
+const INTENSITY_SHORT: Array<{
+  value: AiAgentIntensity;
+  label: string;
+  title: string;
+}> = [
+  { value: 'low', label: '低', title: '低强度：仅当前选中文本/截图（省 Token）' },
+  { value: 'medium', label: '中', title: '中强度：当前整页/章节正文精读' },
+  { value: 'high', label: '高', title: '高强度：Agent 全书检索交叉印证' },
+];
 
 export const AiPanel: React.FC<AiPanelProps> = ({
   messages,
@@ -61,6 +72,7 @@ export const AiPanel: React.FC<AiPanelProps> = ({
   onPushToTrilium,
   onOpenSettings,
   onStartScreenshot,
+  onChangeIntensity,
 }) => {
   const [input, setInput] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -319,6 +331,33 @@ export const AiPanel: React.FC<AiPanelProps> = ({
               <Send size={14} />
             </button>
           )}
+        </div>
+
+        <div className="ai-composer-footer">
+          <span className="ai-composer-footer-label">Agent 强度</span>
+          <div className="intensity-segmented" role="group" aria-label="AI Agent 强度">
+            {INTENSITY_SHORT.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`intensity-seg-btn ${
+                  agentIntensity === item.value ? 'active' : ''
+                }`}
+                title={item.title}
+                disabled={isStreaming}
+                onClick={() => onChangeIntensity(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <span className="ai-composer-footer-hint">
+            {agentIntensity === 'low'
+              ? '仅选中文本 · 省 Token'
+              : agentIntensity === 'medium'
+              ? '当前整页精读'
+              : '全书检索 Agent'}
+          </span>
         </div>
       </div>
     </div>

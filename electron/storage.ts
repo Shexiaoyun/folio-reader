@@ -69,6 +69,7 @@ export async function getSettings(): Promise<AppSettings> {
     trilium: { ...DEFAULT_SETTINGS.trilium, ...(saved.trilium ?? {}) },
     theme: saved.theme ?? DEFAULT_SETTINGS.theme,
     fontSize: saved.fontSize ?? DEFAULT_SETTINGS.fontSize,
+    sidebarWidth: saved.sidebarWidth ?? DEFAULT_SETTINGS.sidebarWidth,
   };
 }
 
@@ -79,6 +80,7 @@ export async function saveSettings(partial: Partial<AppSettings>): Promise<AppSe
     trilium: { ...current.trilium, ...(partial.trilium ?? {}) },
     theme: partial.theme ?? current.theme,
     fontSize: partial.fontSize ?? current.fontSize,
+    sidebarWidth: partial.sidebarWidth ?? current.sidebarWidth,
   };
   await writeJson(getSettingsPath(), merged);
   return merged;

@@ -64,6 +64,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(
+    Math.max(300, Math.min(720, settings.sidebarWidth || 400))
+  );
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const [activeTab, setActiveTab] = useState<SidebarTab>('ai');
   const [selection, setSelection] = useState<SelectionPayload | null>(null);
   const [pendingAiContext, setPendingAiContext] = useState<SelectionPayload | null>(null);
@@ -140,6 +144,36 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     window.folioAPI.listAnnotations(book.id).then(setAnnotations).catch(console.error);
     window.folioAPI.listChats(book.id).then(setMessages).catch(console.error);
   }, [book.id]);
+
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
+
+  // Sync sidebar width from settings when changed externally
+  useEffect(() => {
+    if (typeof settings.sidebarWidth === 'number' && !resizingSidebar) {
+      setSidebarWidth(Math.max(300, Math.min(820, settings.sidebarWidth)));
+    }
+  }, [settings.sidebarWidth, resizingSidebar]);
+
+  // Handle right sidebar resize drag (works smoothly even over EPUB iframe)
+  useEffect(() => {
+    if (!resizingSidebar) return;
+    const onMove = (e: MouseEvent) => {
+      const maxW = Math.min(900, Math.floor(window.innerWidth * 0.68));
+      const nextW = Math.max(300, Math.min(maxW, window.innerWidth - e.clientX));
+      setSidebarWidth(nextW);
+    };
+    const onUp = () => {
+      setResizingSidebar(false);
+      onUpdateSettings({ sidebarWidth: sidebarWidthRef.current }).catch(() => {});
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingSidebar, onUpdateSettings]);
 
   // Dismiss selection popover when clicking anywhere outside it or scrolling the reader
   useEffect(() => {
@@ -911,7 +945,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
 
         {sidebarOpen && (
-          <aside className="sidebar">
+          <>
+            <div
+              className={`sidebar-resizer ${resizingSidebar ? 'is-resizing' : ''}`}
+              title="左右拖动调整侧边栏宽度"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setResizingSidebar(true);
+              }}
+            />
+            <aside
+              className="sidebar"
+              style={{ width: sidebarWidth, minWidth: 300, maxWidth: '68vw' }}
+            >
             <div className="sidebar-tabs">
               <button
                 className={`sidebar-tab ${activeTab === 'ai' ? 'active' : ''}`}
@@ -967,6 +1013,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   setSelection(null);
                   setCapturing(true);
                 }}
+                onChangeIntensity={(intensity) => {
+                  onUpdateSettings({
+                    ai: { ...settings.ai, agentIntensity: intensity },
+                  }).catch(() => {});
+                }}
               />
             )}
 
@@ -995,8 +1046,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </div>
             )}
           </aside>
+          </>
         )}
       </div>
+
+      {resizingSidebar && <div className="resize-drag-shield" />}
 
       {capturing && (
         <ScreenshotOverlay
