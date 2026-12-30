@@ -1,0 +1,248 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import type {
+  AiChatMessage,
+  AiStreamRequest,
+  Annotation,
+  AppSettings,
+  BookRecord,
+  TriliumSettings,
+} from '../shared/types';
+import {
+  addOrGetBook,
+  deleteAnnotation,
+  getSettings,
+  listAnnotations,
+  listBooks,
+  listChats,
+  removeBook,
+  saveChats,
+  saveSettings,
+  updateBook,
+  upsertAnnotation,
+} from './storage';
+import { abortAiStream, streamAiExplanation } from './ai-service';
+import {
+  exportBookNotesToTrilium,
+  pushAnnotationToTrilium,
+  pushQuickNoteToTrilium,
+  testTriliumConnection,
+} from './trilium-service';
+
+let mainWindow: BrowserWindow | null = null;
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 880,
+    minWidth: 960,
+    minHeight: 640,
+    title: 'Folio Reader',
+    backgroundColor: '#f6f1e7',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl).catch((err) => console.error(err));
+  } else {
+    mainWindow
+      .loadFile(path.join(__dirname, '../../renderer/index.html'))
+      .catch((err) => console.error(err));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('books:open-dialog', async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? mainWindow;
+    const result = await dialog.showOpenDialog(win ?? undefined!, {
+      title: '导入书籍',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '支持的书籍格式', extensions: ['pdf', 'epub', 'txt', 'md', 'markdown'] },
+        { name: 'PDF 文档', extensions: ['pdf'] },
+        { name: 'EPUB 电子书', extensions: ['epub'] },
+        { name: '文本 / Markdown', extensions: ['txt', 'md', 'markdown'] },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) return [];
+    const added: BookRecord[] = [];
+    for (const filePath of result.filePaths) {
+      added.push(await addOrGetBook(filePath));
+    }
+    return added;
+  });
+
+  ipcMain.handle('books:import-paths', async (_event, paths: string[]) => {
+    const added: BookRecord[] = [];
+    for (const p of paths) {
+      try {
+        added.push(await addOrGetBook(p));
+      } catch {
+        // Ignore unsupported dropped files
+      }
+    }
+    return added;
+  });
+
+  ipcMain.handle('books:list', () => listBooks());
+
+  ipcMain.handle(
+    'books:update',
+    (_event, bookId: string, patch: Partial<Omit<BookRecord, 'id' | 'addedAt'>>) =>
+      updateBook(bookId, patch)
+  );
+
+  ipcMain.handle('books:remove', (_event, bookId: string) => removeBook(bookId));
+
+  ipcMain.handle('books:read-file', async (_event, filePath: string) => {
+    const buf = await fs.readFile(filePath);
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  });
+
+  ipcMain.handle('books:read-text', async (_event, filePath: string) => {
+    const buf = await fs.readFile(filePath);
+    // Try UTF-8 strictly first, fall back to GBK if replacement chars appear
+    try {
+      const utf8 = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+      return utf8;
+    } catch {
+      try {
+        return new TextDecoder('gb18030').decode(buf);
+      } catch {
+        return buf.toString('utf-8');
+      }
+    }
+  });
+
+  ipcMain.handle('settings:get', () => getSettings());
+  ipcMain.handle('settings:save', (_event, partial: Partial<AppSettings>) =>
+    saveSettings(partial)
+  );
+
+  ipcMain.handle('annotations:list', (_event, bookId: string) => listAnnotations(bookId));
+  ipcMain.handle('annotations:upsert', (_event, annotation: Annotation) =>
+    upsertAnnotation(annotation)
+  );
+  ipcMain.handle('annotations:delete', (_event, bookId: string, annotationId: string) =>
+    deleteAnnotation(bookId, annotationId)
+  );
+
+  ipcMain.handle('chats:list', (_event, bookId: string) => listChats(bookId));
+  ipcMain.handle('chats:save', (_event, bookId: string, messages: AiChatMessage[]) =>
+    saveChats(bookId, messages)
+  );
+
+  ipcMain.handle('ai:stream', async (event, req: AiStreamRequest) => {
+    const settings = await getSettings();
+    streamAiExplanation(settings.ai, req, (chunk) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('ai:chunk', chunk);
+      }
+    }).catch((err) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('ai:chunk', {
+          requestId: req.requestId,
+          delta: '',
+          done: true,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    });
+  });
+
+  ipcMain.handle('ai:abort', (_event, requestId: string) => {
+    abortAiStream(requestId);
+  });
+
+  ipcMain.handle('trilium:test', async (_event, override?: TriliumSettings) => {
+    const settings = override ?? (await getSettings()).trilium;
+    return testTriliumConnection(settings);
+  });
+
+  ipcMain.handle('trilium:push-annotation', async (_event, bookId: string, annotationId: string) => {
+    const settings = await getSettings();
+    const books = await listBooks();
+    const book = books.find((b) => b.id === bookId);
+    if (!book) return { ok: false, error: '找不到对应书籍记录。' };
+    const annotations = await listAnnotations(bookId);
+    const annotation = annotations.find((a) => a.id === annotationId);
+    if (!annotation) return { ok: false, error: '找不到对应批注记录。' };
+
+    const result = await pushAnnotationToTrilium(settings.trilium, book, annotation);
+    if (result.ok) {
+      if (result.bookNoteId && result.bookNoteId !== book.triliumBookNoteId) {
+        await updateBook(bookId, { triliumBookNoteId: result.bookNoteId });
+      }
+      annotation.triliumNoteId = result.noteId;
+      annotation.triliumSyncedAt = new Date().toISOString();
+      await upsertAnnotation(annotation);
+    }
+    return result;
+  });
+
+  ipcMain.handle(
+    'trilium:push-quick-note',
+    async (
+      _event,
+      bookId: string,
+      payload: { title: string; quote?: string; body: string; locationLabel?: string }
+    ) => {
+      const settings = await getSettings();
+      const books = await listBooks();
+      const book = books.find((b) => b.id === bookId);
+      if (!book) return { ok: false, error: '找不到对应书籍记录。' };
+      const result = await pushQuickNoteToTrilium(settings.trilium, book, payload);
+      if (result.ok && result.bookNoteId && result.bookNoteId !== book.triliumBookNoteId) {
+        await updateBook(bookId, { triliumBookNoteId: result.bookNoteId });
+      }
+      return result;
+    }
+  );
+
+  ipcMain.handle('trilium:export-book', async (_event, bookId: string) => {
+    const settings = await getSettings();
+    const books = await listBooks();
+    const book = books.find((b) => b.id === bookId);
+    if (!book) return { ok: false, error: '找不到对应书籍记录。' };
+    const annotations = await listAnnotations(bookId);
+    const result = await exportBookNotesToTrilium(settings.trilium, book, annotations);
+    if (result.ok && result.bookNoteId && result.bookNoteId !== book.triliumBookNoteId) {
+      await updateBook(bookId, { triliumBookNoteId: result.bookNoteId });
+    }
+    return result;
+  });
+}
+
+app.whenReady().then(() => {
+  registerIpcHandlers();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

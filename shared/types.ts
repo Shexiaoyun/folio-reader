@@ -1,0 +1,170 @@
+export type BookFormat = 'pdf' | 'epub' | 'txt' | 'md';
+
+export type AnnotationStyle = 'highlight' | 'underline';
+
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+
+export type ReaderTheme = 'paper' | 'light' | 'dark';
+
+export interface HighlightRect {
+  x: number; // normalized 0..1 relative to page width
+  y: number; // normalized 0..1 relative to page height
+  w: number; // normalized 0..1
+  h: number; // normalized 0..1
+}
+
+export interface BookLocation {
+  // PDF: 1-based page number
+  page?: number;
+  // EPUB: CFI range or start CFI
+  cfi?: string;
+  // TXT / MD: character offset in raw text or heading/scroll
+  offsetStart?: number;
+  offsetEnd?: number;
+  // Optional human-readable label (e.g., "第 12 页", "第三章")
+  label?: string;
+}
+
+export interface BookRecord {
+  id: string;
+  title: string;
+  author: string;
+  format: BookFormat;
+  filePath: string;
+  fileSize: number;
+  addedAt: string;
+  lastOpenedAt: string;
+  progress: number; // 0..100
+  currentPage?: number;
+  totalPages?: number;
+  currentCfi?: string;
+  scrollRatio?: number;
+  triliumBookNoteId?: string;
+}
+
+export interface Annotation {
+  id: string;
+  bookId: string;
+  text: string;
+  note: string;
+  aiExplanation?: string;
+  style: AnnotationStyle;
+  color: HighlightColor;
+  location: BookLocation;
+  // PDF normalized rects on the page
+  rects?: HighlightRect[];
+  // Context around selected text (for better AI explanations)
+  context?: string;
+  createdAt: string;
+  updatedAt: string;
+  triliumNoteId?: string;
+  triliumSyncedAt?: string;
+}
+
+export interface TocItem {
+  id: string;
+  label: string;
+  page?: number;
+  href?: string;
+  children?: TocItem[];
+}
+
+export interface AiSettings {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  temperature: number;
+}
+
+export interface TriliumSettings {
+  enabled: boolean;
+  serverUrl: string;
+  token: string;
+  parentNoteId: string;
+  groupByBook: boolean;
+  autoCreateBookNote: boolean;
+  includeAiExplanation: boolean;
+}
+
+export interface AppSettings {
+  ai: AiSettings;
+  trilium: TriliumSettings;
+  theme: ReaderTheme;
+  fontSize: number;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  quote?: string;
+  locationLabel?: string;
+  annotationId?: string;
+  createdAt: string;
+  isStreaming?: boolean;
+  error?: string;
+}
+
+export interface AiStreamRequest {
+  requestId: string;
+  bookId: string;
+  bookTitle: string;
+  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
+  selectedText?: string;
+  context?: string;
+  locationLabel?: string;
+}
+
+export interface AiStreamChunkEvent {
+  requestId: string;
+  delta: string;
+  done: boolean;
+  error?: string;
+}
+
+export interface TriliumTestResult {
+  ok: boolean;
+  message: string;
+  appVersion?: string;
+  parentNoteTitle?: string;
+}
+
+export interface TriliumPushResult {
+  ok: boolean;
+  noteId?: string;
+  bookNoteId?: string;
+  title?: string;
+  error?: string;
+}
+
+export interface SelectionPayload {
+  text: string;
+  context?: string;
+  location: BookLocation;
+  rects?: HighlightRect[];
+  anchorX: number;
+  anchorY: number;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ai: {
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'gpt-4o-mini',
+    systemPrompt:
+      '你是一位耐心的深度阅读助手。用户会选中书籍中的某段文字向你提问。请结合上下文和书籍主题，用清晰、准确的中文进行解释，必要时拆解术语、补充背景或给出通俗例子。保持回答结构清晰、重点突出。',
+    temperature: 0.4,
+  },
+  trilium: {
+    enabled: false,
+    serverUrl: 'http://127.0.0.1:37840',
+    token: '',
+    parentNoteId: 'root',
+    groupByBook: true,
+    autoCreateBookNote: true,
+    includeAiExplanation: true,
+  },
+  theme: 'paper',
+  fontSize: 16,
+};

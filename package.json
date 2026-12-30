@@ -1,0 +1,40 @@
+{
+  "name": "folio-reader",
+  "version": "0.1.0",
+  "description": "Local desktop AI reading tool supporting PDF, EPUB, TXT/Markdown, annotations, and Trilium Notes integration.",
+  "main": "dist/main/electron/main.js",
+  "scripts": {
+    "build:renderer": "vite build",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build": "npm run build:renderer && npm run build:main",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "start": "npm run build && electron .",
+    "dev": "node scripts/dev.mjs"
+  },
+  "keywords": [
+    "reader",
+    "pdf",
+    "epub",
+    "ai",
+    "trilium",
+    "electron"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "epubjs": "^0.3.93",
+    "lucide-react": "^0.475.0",
+    "marked": "^15.0.7",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
