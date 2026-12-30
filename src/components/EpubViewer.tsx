@@ -43,6 +43,8 @@ function getThemeStyles(theme: ReaderTheme, fontSize: number) {
       background: `${palette.bg} !important`,
       margin: '0 !important',
       padding: '0 !important',
+      height: 'auto !important',
+      overflow: 'visible !important',
     },
     body: {
       background: `${palette.bg} !important`,
@@ -54,6 +56,8 @@ function getThemeStyles(theme: ReaderTheme, fontSize: number) {
       margin: '0 auto !important',
       padding: '32px 42px 80px !important',
       'box-sizing': 'border-box !important',
+      height: 'auto !important',
+      overflow: 'visible !important',
       'column-count': 'auto !important',
       'column-width': 'auto !important',
       'word-break': 'break-word !important',
@@ -197,6 +201,7 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
           const rendition = epub.renderTo(containerRef.current, {
             width: '100%',
             height: '100%',
+            manager: 'default',
             flow: 'scrolled-doc',
             spread: 'none',
           });
@@ -314,11 +319,19 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [book.id, book.filePath]);
 
-    // Update theme / fontSize dynamically
+    // Update theme / fontSize dynamically and re-expand scrolled iframe height
     useEffect(() => {
       const rendition = renditionRef.current;
       if (!rendition || !ready) return;
       rendition.themes.default(getThemeStyles(theme, fontSize));
+      requestAnimationFrame(() => {
+        try {
+          const views = (rendition as unknown as { views?: () => { forEach: (fn: (v: { expand?: () => void }) => void) => void } }).views?.();
+          views?.forEach((v) => v.expand?.());
+        } catch {
+          // ignore
+        }
+      });
     }, [theme, fontSize, ready]);
 
     // Sync CFI highlights & underlines into EPUB rendition
@@ -386,11 +399,12 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
     }
 
     return (
-      <div className="epub-container scrolled-mode">
+      <div className="epub-reader-shell">
         <div className="epub-frame">
           {loading && <div className="loading-overlay">正在解析 EPUB 电子书…</div>}
           <div
             ref={containerRef}
+            className="epub-mount"
             style={{
               width: '100%',
               height: '100%',
