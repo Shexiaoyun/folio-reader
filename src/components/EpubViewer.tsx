@@ -1,0 +1,350 @@
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import ePub, { type Book, type Rendition } from 'epubjs';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type {
+  Annotation,
+  BookRecord,
+  ReaderTheme,
+  SelectionPayload,
+  TocItem,
+} from '../../shared/types';
+import { getHighlightMeta } from '../utils';
+
+export interface EpubViewerHandle {
+  prev: () => void;
+  next: () => void;
+  goTo: (target: string) => void;
+}
+
+interface EpubViewerProps {
+  book: BookRecord;
+  annotations: Annotation[];
+  theme: ReaderTheme;
+  fontSize: number;
+  onDocumentLoaded: (info: { toc: TocItem[]; title?: string; author?: string }) => void;
+  onLocationChange: (cfi: string, progress: number, label?: string) => void;
+  onSelection: (payload: SelectionPayload | null) => void;
+  onClickAnnotation: (annotation: Annotation) => void;
+}
+
+function getThemeStyles(theme: ReaderTheme, fontSize: number) {
+  const palette =
+    theme === 'dark'
+      ? { bg: '#1e2228', fg: '#e6dfd4', link: '#d4945a' }
+      : theme === 'light'
+      ? { bg: '#ffffff', fg: '#1d232b', link: '#245b8f' }
+      : { bg: '#fffdf8', fg: '#2a241d', link: '#9d4b29' };
+
+  return {
+    body: {
+      background: `${palette.bg} !important`,
+      color: `${palette.fg} !important`,
+      'font-size': `${fontSize}px !important`,
+      'line-height': '1.8 !important',
+      'font-family': "Georgia, 'Songti SC', 'Noto Serif SC', 'Microsoft YaHei', serif !important",
+      padding: '12px 24px !important',
+    },
+    'p, div, span, li': {
+      color: `${palette.fg} !important`,
+    },
+    a: {
+      color: `${palette.link} !important`,
+    },
+    'h1, h2, h3, h4': {
+      color: `${palette.fg} !important`,
+    },
+  };
+}
+
+export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
+  (
+    {
+      book,
+      annotations,
+      theme,
+      fontSize,
+      onDocumentLoaded,
+      onLocationChange,
+      onSelection,
+      onClickAnnotation,
+    },
+    ref
+  ) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const bookRef = useRef<Book | null>(null);
+    const renditionRef = useRef<Rendition | null>(null);
+    const renderedCfisRef = useRef<Set<string>>(new Set());
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+    const [ready, setReady] = useState(false);
+    const currentChapterRef = useRef<string>('');
+    const annotationsRef = useRef<Annotation[]>(annotations);
+    annotationsRef.current = annotations;
+
+    useImperativeHandle(ref, () => ({
+      prev: () => {
+        onSelection(null);
+        renditionRef.current?.prev();
+      },
+      next: () => {
+        onSelection(null);
+        renditionRef.current?.next();
+      },
+      goTo: (target: string) => {
+        onSelection(null);
+        renditionRef.current?.display(target);
+      },
+    }));
+
+    // Initialize EPUB book
+    useEffect(() => {
+      if (!containerRef.current) return;
+      let cancelled = false;
+      setLoading(true);
+      setError(null);
+      setReady(false);
+      renderedCfisRef.current.clear();
+
+      (async () => {
+        try {
+          const bytes = await window.folioAPI.readBookFile(book.filePath);
+          if (cancelled || !containerRef.current) return;
+
+          const buffer = new ArrayBuffer(bytes.byteLength);
+          new Uint8Array(buffer).set(bytes);
+          const epub = ePub(buffer);
+          bookRef.current = epub;
+
+          containerRef.current.innerHTML = '';
+          const rendition = epub.renderTo(containerRef.current, {
+            width: '100%',
+            height: '100%',
+            flow: 'paginated',
+            spread: 'none',
+          });
+          renditionRef.current = rendition;
+
+          rendition.themes.default(getThemeStyles(theme, fontSize));
+
+          const metadata = await epub.loaded.metadata;
+          const nav = await epub.loaded.navigation;
+          if (cancelled) return;
+
+          const flattenToc = (
+            items: Array<{ id?: string; label: string; href: string; subitems?: never[] }>,
+            prefix = ''
+          ): TocItem[] =>
+            items.map((item, idx) => ({
+              id: item.id || `${prefix}${idx}`,
+              label: item.label.trim(),
+              href: item.href,
+              children:
+                item.subitems && item.subitems.length > 0
+                  ? flattenToc(item.subitems as never, `${prefix}${idx}-`)
+                  : undefined,
+            }));
+
+          const toc = flattenToc((nav.toc || []) as never);
+          onDocumentLoaded({
+            toc,
+            title: metadata.title || undefined,
+            author: metadata.creator || undefined,
+          });
+
+          // Track location & reading progress
+          rendition.on('relocated', (location: { start?: { cfi?: string; href?: string; percentage?: number } }) => {
+            const cfi = location.start?.cfi;
+            if (!cfi) return;
+            const href = location.start?.href || '';
+            const matchedToc = toc.find((t) => t.href && href.includes(t.href.split('#')[0]));
+            if (matchedToc) {
+              currentChapterRef.current = matchedToc.label;
+            }
+            let pct = 0;
+            if (typeof location.start?.percentage === 'number') {
+              pct = Math.round(location.start.percentage * 100);
+            } else if (epub.locations.length() > 0) {
+              pct = Math.round(epub.locations.percentageFromCfi(cfi) * 100);
+            }
+            onLocationChange(cfi, pct, currentChapterRef.current || undefined);
+          });
+
+          // Handle selection inside EPUB iframe
+          rendition.on('selected', (cfiRange: string, contents: { window: Window; document: Document }) => {
+            try {
+              const sel = contents.window.getSelection();
+              if (!sel || sel.isCollapsed) return;
+              const text = sel.toString().replace(/\s+/g, ' ').trim();
+              if (!text) return;
+
+              const range = sel.getRangeAt(0);
+              const rect = range.getBoundingClientRect();
+              const iframe = containerRef.current?.querySelector('iframe');
+              const iframeRect = iframe?.getBoundingClientRect();
+              const anchorX = iframeRect
+                ? iframeRect.left + rect.left + rect.width / 2
+                : window.innerWidth / 2;
+              const anchorY = iframeRect ? iframeRect.top + rect.top : window.innerHeight / 2;
+
+              const blockText = range.startContainer.parentElement?.textContent || '';
+              onSelection({
+                text,
+                context: blockText.slice(0, 1000) || undefined,
+                location: {
+                  cfi: cfiRange,
+                  label: currentChapterRef.current || 'EPUB 章节',
+                },
+                anchorX,
+                anchorY,
+              });
+            } catch (e) {
+              console.error('EPUB selection error:', e);
+            }
+          });
+
+          rendition.on('click', () => {
+            onSelection(null);
+          });
+
+          await rendition.display(book.currentCfi || undefined);
+          setReady(true);
+          setLoading(false);
+
+          // Generate locations in background for accurate percentage progress
+          epub.ready
+            .then(() => epub.locations.generate(1200))
+            .catch(() => {});
+        } catch (err) {
+          if (!cancelled) {
+            setError(err instanceof Error ? err.message : String(err));
+            setLoading(false);
+          }
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        try {
+          renditionRef.current?.destroy();
+          bookRef.current?.destroy();
+        } catch {
+          // ignore cleanup errors
+        }
+        renditionRef.current = null;
+        bookRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [book.id, book.filePath]);
+
+    // Update theme / fontSize dynamically
+    useEffect(() => {
+      const rendition = renditionRef.current;
+      if (!rendition || !ready) return;
+      rendition.themes.default(getThemeStyles(theme, fontSize));
+    }, [theme, fontSize, ready]);
+
+    // Sync CFI highlights & underlines into EPUB rendition
+    useEffect(() => {
+      const rendition = renditionRef.current;
+      if (!rendition || !ready) return;
+
+      // Remove old annotations
+      for (const key of Array.from(renderedCfisRef.current)) {
+        const [cfi, type] = key.split('::');
+        try {
+          rendition.annotations.remove(cfi, type);
+        } catch {
+          // ignore
+        }
+      }
+      renderedCfisRef.current.clear();
+
+      for (const ann of annotations) {
+        const cfi = ann.location.cfi;
+        if (!cfi) continue;
+        const meta = getHighlightMeta(ann.color);
+        const type = ann.style === 'underline' ? 'underline' : 'highlight';
+        const styles =
+          ann.style === 'underline'
+            ? { stroke: meta.underline, 'stroke-width': '2px' }
+            : { fill: meta.swatch, 'fill-opacity': '0.32' };
+        try {
+          if (ann.style === 'underline') {
+            rendition.annotations.underline(
+              cfi,
+              { id: ann.id },
+              () => {
+                const found = annotationsRef.current.find((a) => a.id === ann.id);
+                if (found) onClickAnnotation(found);
+              },
+              undefined,
+              styles
+            );
+          } else {
+            rendition.annotations.highlight(
+              cfi,
+              { id: ann.id },
+              () => {
+                const found = annotationsRef.current.find((a) => a.id === ann.id);
+                if (found) onClickAnnotation(found);
+              },
+              undefined,
+              styles
+            );
+          }
+          renderedCfisRef.current.add(`${cfi}::${type}`);
+        } catch {
+          // ignore malformed CFI
+        }
+      }
+    }, [annotations, ready, onClickAnnotation]);
+
+    if (error) {
+      return (
+        <div className="loading-overlay" style={{ color: 'var(--danger)' }}>
+          加载 EPUB 失败：{error}
+        </div>
+      );
+    }
+
+    return (
+      <div className="epub-container">
+        <button
+          className="epub-nav-btn prev"
+          title="上一页（←）"
+          onClick={() => {
+            onSelection(null);
+            renditionRef.current?.prev();
+          }}
+        >
+          <ChevronLeft size={20} />
+        </button>
+
+        <div className="epub-frame">
+          {loading && <div className="loading-overlay">正在解析 EPUB 电子书…</div>}
+          <div
+            ref={containerRef}
+            style={{
+              width: '100%',
+              height: '100%',
+              visibility: loading ? 'hidden' : 'visible',
+            }}
+          />
+        </div>
+
+        <button
+          className="epub-nav-btn next"
+          title="下一页（→）"
+          onClick={() => {
+            onSelection(null);
+            renditionRef.current?.next();
+          }}
+        >
+          <ChevronRight size={20} />
+        </button>
+      </div>
+    );
+  }
+);
+
+EpubViewer.displayName = 'EpubViewer';

@@ -1,0 +1,76 @@
+# Folio Reader
+
+本地桌面端 AI 阅读工具（Electron + React + TypeScript + Vite），支持 PDF、EPUB、TXT、Markdown 阅读、划线高亮做笔记、AI 流式划词解释，以及一键同步到 Trilium Notes / TriliumNext。
+
+## 功能概览
+
+- **多格式本地阅读**：
+  - `PDF`：基于 `pdfjs-dist`（Canvas + TextLayer 文本层 + 目录大纲 + 缩放/翻页 + 坐标级高亮/下划线叠加）
+  - `EPUB`：基于 `epubjs`（CFI 精确进度与划线持久化 + 目录跳转 + 主题与字号同步）
+  - `TXT` / `Markdown`：内置排版渲染（自动检测 UTF-8 / GB18030 编码，提取标题/章节目录）
+- **划线、高亮与批注**：
+  - 选中文本弹出悬浮工具条：5 色高亮、下划线、添加批注、AI 解释、直发 Trilium
+  - 右侧笔记面板支持点击回跳原文、编辑批注、切换颜色与样式、删除
+- **AI 阅读解释**：
+  - 通过 Electron 主进程直连任何 OpenAI 兼容接口（OpenAI、DeepSeek、Ollama、LM Studio、硅基流动等），无 CORS 问题
+  - 支持 SSE 流式输出、快捷提示词（深度解释 / 翻译 / 提炼要点 / 举例 / 批判思考）、多轮追问
+  - 一键将 AI 解释保存为批注，或直接推送到 Trilium
+- **Trilium Notes 集成（ETAPI）**：
+  - 支持连接测试、单条批注推送、AI 问答直发、整本书笔记汇总导出
+  - 可开启「按书籍自动归档」，自动在 Trilium 中为每本书创建 `《书名》阅读笔记` 父节点
+- **本地存储**：
+  - 所有书架索引、批注、AI 对话与设置均保存在本机 Electron `userData/folio-data` 目录中
+
+## 快速开始
+
+```bash
+# 安装依赖
+npm install
+
+# 开发模式（热更新 + Electron）
+npm run dev
+
+# 类型检查与生产构建
+npm run typecheck
+npm run build
+
+# 启动已构建的客户端
+npm start
+```
+
+## Trilium Notes 配置说明
+
+1. 打开 Trilium Notes（或 TriliumNext）→ **选项 (Options)** → **ETAPI** → 创建新的 Token。
+2. 在 Folio Reader 右上角打开「设置」：
+   - **服务地址**：桌面版通常为 `http://127.0.0.1:37840`（Docker/服务端通常为 `http://127.0.0.1:8080`）。
+   - **ETAPI Token**：粘贴刚才生成的令牌。
+   - **父笔记 ID**：默认 `root`，也可填入某篇指定笔记的 Note ID。
+3. 点击「测试连接」验证通过后保存即可。
+
+## 目录结构
+
+```
+electron/
+  main.ts            # Electron 主进程与 IPC 路由
+  preload.ts         # 安全预加载桥接 (contextBridge)
+  storage.ts         # 本地 JSON 持久化（书架/批注/对话/设置）
+  ai-service.ts      # OpenAI 兼容流式 AI 客户端
+  trilium-service.ts # Trilium ETAPI 客户端
+shared/
+  types.ts           # 主进程与渲染进程共享类型
+src/
+  components/
+    LibraryView.tsx      # 书架与拖拽导入
+    ReaderView.tsx       # 阅读器主布局与业务联动
+    PdfViewer.tsx        # PDF 阅读器与坐标高亮
+    EpubViewer.tsx       # EPUB 阅读器与 CFI 高亮
+    TextViewer.tsx       # TXT / Markdown 阅读器
+    SelectionPopover.tsx # 划词悬浮工具栏
+    AiPanel.tsx          # AI 流式解释侧栏
+    NotesPanel.tsx       # 批注与 Trilium 同步侧栏
+    SettingsModal.tsx    # AI 与 Trilium 设置弹窗
+  styles.css         # 暖纸 / 纯白 / 夜间三套主题样式
+  utils.ts           # 公共工具与高亮色板
+scripts/
+  dev.mjs            # Windows 友好的开发启动脚本
+```

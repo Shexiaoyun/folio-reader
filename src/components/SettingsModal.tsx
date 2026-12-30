@@ -1,0 +1,281 @@
+import React, { useState } from 'react';
+import { CheckCircle2, Loader2, X, XCircle } from 'lucide-react';
+import type { AppSettings, TriliumTestResult } from '../../shared/types';
+
+interface SettingsModalProps {
+  settings: AppSettings;
+  onSave: (next: AppSettings) => Promise<void>;
+  onClose: () => void;
+}
+
+const AI_PRESETS = [
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'Ollama 本地', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+  { label: 'LM Studio 本地', baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model' },
+  { label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+];
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  settings,
+  onSave,
+  onClose,
+}) => {
+  const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TriliumTestResult | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleTestTrilium = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await window.folioAPI.testTrilium(draft.trilium);
+      setTestResult(res);
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    setSaving(true);
+    try {
+      await onSave(draft);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>设置（AI 模型 &amp; Trilium Notes）</h3>
+          <button className="btn btn-ghost btn-icon" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {/* AI Section */}
+          <section className="form-section">
+            <h4 className="form-section-title">
+              <span>AI 阅读解释模型（OpenAI 兼容接口）</span>
+            </h4>
+
+            <div className="preset-row">
+              {AI_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  className="preset-pill"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      ai: { ...d.ai, baseUrl: p.baseUrl, model: p.model },
+                    }))
+                  }
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="form-field">
+              <label className="form-label">接口地址（Base URL）</label>
+              <input
+                className="input"
+                placeholder="https://api.openai.com/v1"
+                value={draft.ai.baseUrl}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, ai: { ...d.ai, baseUrl: e.target.value } }))
+                }
+              />
+            </div>
+
+            <div className="form-row">
+              <div className="form-field">
+                <label className="form-label">模型名称（Model）</label>
+                <input
+                  className="input"
+                  placeholder="gpt-4o-mini / deepseek-chat"
+                  value={draft.ai.model}
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, ai: { ...d.ai, model: e.target.value } }))
+                  }
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">温度（Temperature）</label>
+                <input
+                  className="input"
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="2"
+                  value={draft.ai.temperature}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      ai: { ...d.ai, temperature: parseFloat(e.target.value) || 0 },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="form-field">
+              <label className="form-label">API Key（本地 Ollama / LM Studio 可留空）</label>
+              <input
+                className="input"
+                type="password"
+                placeholder="sk-..."
+                value={draft.ai.apiKey}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, ai: { ...d.ai, apiKey: e.target.value } }))
+                }
+              />
+              <span className="form-hint">
+                API Key 仅保存在本机用户目录的 settings.json 中，请求由 Electron 主进程直连发出。
+              </span>
+            </div>
+
+            <div className="form-field">
+              <label className="form-label">系统提示词（System Prompt）</label>
+              <textarea
+                className="textarea"
+                rows={3}
+                value={draft.ai.systemPrompt}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, ai: { ...d.ai, systemPrompt: e.target.value } }))
+                }
+              />
+            </div>
+          </section>
+
+          {/* Trilium Section */}
+          <section className="form-section">
+            <h4 className="form-section-title">
+              <span>Trilium Notes / TriliumNext 集成（ETAPI）</span>
+              <button
+                className="btn btn-sm"
+                onClick={handleTestTrilium}
+                disabled={testing}
+              >
+                {testing && <Loader2 size={13} className="spin" />}
+                测试连接
+              </button>
+            </h4>
+
+            <div className="form-row">
+              <div className="form-field">
+                <label className="form-label">服务地址（Server URL）</label>
+                <input
+                  className="input"
+                  placeholder="http://127.0.0.1:37840"
+                  value={draft.trilium.serverUrl}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      trilium: { ...d.trilium, serverUrl: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">父笔记 ID（默认 root）</label>
+                <input
+                  className="input"
+                  placeholder="root"
+                  value={draft.trilium.parentNoteId}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      trilium: { ...d.trilium, parentNoteId: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="form-field">
+              <label className="form-label">ETAPI Token</label>
+              <input
+                className="input"
+                type="password"
+                placeholder="在 Trilium 中打开 选项 → ETAPI 创建令牌"
+                value={draft.trilium.token}
+                onChange={(e) =>
+                  setDraft((d) => ({
+                    ...d,
+                    trilium: { ...d.trilium, token: e.target.value },
+                  }))
+                }
+              />
+              <span className="form-hint">
+                桌面版 Trilium 默认端口通常为 37840；Docker/服务端通常为 8080。
+              </span>
+            </div>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.trilium.groupByBook}
+                onChange={(e) =>
+                  setDraft((d) => ({
+                    ...d,
+                    trilium: { ...d.trilium, groupByBook: e.target.checked },
+                  }))
+                }
+              />
+              按书籍自动归档（为每本书在 Trilium 创建《书名》阅读笔记父节点）
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.trilium.includeAiExplanation}
+                onChange={(e) =>
+                  setDraft((d) => ({
+                    ...d,
+                    trilium: { ...d.trilium, includeAiExplanation: e.target.checked },
+                  }))
+                }
+              />
+              同步批注时自动附带已保存的 AI 解释
+            </label>
+
+            {testResult && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12.5,
+                  color: testResult.ok ? 'var(--success)' : 'var(--danger)',
+                }}
+              >
+                {testResult.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+                <span>{testResult.message}</span>
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn btn-primary" onClick={handleSubmit} disabled={saving}>
+            {saving ? '保存中…' : '保存设置'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

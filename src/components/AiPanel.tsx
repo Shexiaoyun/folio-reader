@@ -1,0 +1,247 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookmarkPlus,
+  Send,
+  Settings,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { marked } from 'marked';
+import type { AiChatMessage, SelectionPayload } from '../../shared/types';
+
+interface AiPanelProps {
+  messages: AiChatMessage[];
+  pendingContext: SelectionPayload | null;
+  isStreaming: boolean;
+  modelName: string;
+  onClearPendingContext: () => void;
+  onSend: (prompt: string) => void;
+  onAbort: () => void;
+  onClearHistory: () => void;
+  onSaveToAnnotation: (msg: AiChatMessage) => void;
+  onPushToTrilium: (msg: AiChatMessage) => void;
+  onOpenSettings: () => void;
+}
+
+const QUICK_PROMPTS = [
+  { label: '深度解释', prompt: '请结合上下文，深入浅出地解释这段文字的核心含义与隐含逻辑。' },
+  { label: '翻译成中文', prompt: '请将这段文字准确、自然地翻译成中文，并解释其中难词。' },
+  { label: '提炼要点', prompt: '请用 3-5 条要点总结这段文字的核心观点。' },
+  { label: '举个例子', prompt: '请用通俗易懂的生活或工程例子来说明这段文字表达的概念。' },
+  { label: '批判思考', prompt: '这段观点有哪些潜在前提、局限性或值得进一步思考的反例？' },
+];
+
+export const AiPanel: React.FC<AiPanelProps> = ({
+  messages,
+  pendingContext,
+  isStreaming,
+  modelName,
+  onClearPendingContext,
+  onSend,
+  onAbort,
+  onClearHistory,
+  onSaveToAnnotation,
+  onPushToTrilium,
+  onOpenSettings,
+}) => {
+  const [input, setInput] = useState('');
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages]);
+
+  const handleSend = () => {
+    const text = input.trim();
+    if (!text && !pendingContext) return;
+    onSend(
+      text || '请结合上下文，深入浅出地解释这段文字的核心含义。'
+    );
+    setInput('');
+  };
+
+  const renderMarkdown = useMemo(
+    () => (md: string) => marked.parse(md, { async: false }) as string,
+    []
+  );
+
+  return (
+    <div className="ai-panel">
+      <div
+        style={{
+          padding: '8px 14px',
+          borderBottom: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          fontSize: 12,
+          color: 'var(--text-muted)',
+          flexShrink: 0,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+          {modelName ? `模型：${modelName}` : '未配置模型'}
+        </span>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button
+            className="btn btn-ghost btn-icon btn-sm"
+            title="配置 AI 模型"
+            onClick={onOpenSettings}
+          >
+            <Settings size={13} />
+          </button>
+          <button
+            className="btn btn-ghost btn-icon btn-sm"
+            title="清空本书对话记录"
+            onClick={onClearHistory}
+            disabled={messages.length === 0 || isStreaming}
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="ai-messages">
+        {messages.length === 0 ? (
+          <div className="empty-hint">
+            <Sparkles size={26} style={{ color: 'var(--accent)', marginBottom: 8 }} />
+            <div>
+              在正文中选中任意段落，点击浮窗上的「AI 解释」，
+              或直接在这里向 AI 提问关于本书的问题。
+            </div>
+            {!modelName && (
+              <div style={{ marginTop: 12 }}>
+                <button className="btn btn-sm btn-primary" onClick={onOpenSettings}>
+                  立即配置 AI 模型
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          messages.map((msg) => (
+            <div
+              key={msg.id}
+              className={`ai-msg ${
+                msg.role === 'user' ? 'ai-msg-user' : 'ai-msg-assistant'
+              }`}
+            >
+              {msg.quote && (
+                <div className="ai-msg-quote">
+                  {msg.locationLabel ? `[${msg.locationLabel}] ` : ''}
+                  {msg.quote}
+                </div>
+              )}
+
+              {msg.role === 'assistant' ? (
+                <>
+                  {msg.content ? (
+                    <div
+                      className="ai-msg-markdown"
+                      dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.content) }}
+                    />
+                  ) : msg.isStreaming ? (
+                    <span style={{ color: 'var(--text-subtle)' }}>思考中…</span>
+                  ) : null}
+
+                  {msg.error && <div className="ai-error">{msg.error}</div>}
+
+                  {!msg.isStreaming && msg.content && !msg.error && (
+                    <div className="ai-msg-footer">
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        title="保存为本书批注"
+                        onClick={() => onSaveToAnnotation(msg)}
+                      >
+                        <BookmarkPlus size={13} />
+                        存为批注
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        title="推送到 Trilium Notes"
+                        onClick={() => onPushToTrilium(msg)}
+                      >
+                        <Send size={12} />
+                        发到 Trilium
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={{ whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+              )}
+            </div>
+          ))
+        )}
+        <div ref={endRef} />
+      </div>
+
+      <div className="ai-composer">
+        {pendingContext && (
+          <div className="ai-context-chip">
+            <span>
+              <strong>引用：</strong>
+              {pendingContext.text}
+            </span>
+            <button
+              className="btn btn-ghost btn-icon btn-sm"
+              style={{ width: 20, height: 20, flexShrink: 0 }}
+              onClick={onClearPendingContext}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        <div className="ai-presets">
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q.label}
+              className="preset-pill"
+              disabled={isStreaming}
+              onClick={() => onSend(q.prompt)}
+            >
+              {q.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="ai-input-row">
+          <textarea
+            className="textarea"
+            placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
+          />
+          {isStreaming ? (
+            <button
+              className="btn btn-danger"
+              style={{ height: 54 }}
+              title="停止生成"
+              onClick={onAbort}
+            >
+              <Square size={14} />
+            </button>
+          ) : (
+            <button
+              className="btn btn-primary"
+              style={{ height: 54 }}
+              title="发送"
+              onClick={handleSend}
+            >
+              <Send size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
