@@ -75,7 +75,47 @@ export const AiPanel: React.FC<AiPanelProps> = ({
   onChangeIntensity,
 }) => {
   const [input, setInput] = useState('');
+  const [composerHeight, setComposerHeight] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('folio-ai-input-height'));
+      if (Number.isFinite(saved) && saved >= 48 && saved <= 420) return saved;
+    } catch {
+      // ignore
+    }
+    return 72;
+  });
+  const [resizingInput, setResizingInput] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const composerHeightRef = useRef(composerHeight);
+  composerHeightRef.current = composerHeight;
+  const dragOriginRef = useRef<{ startY: number; startH: number } | null>(null);
+
+  useEffect(() => {
+    if (!resizingInput) return;
+
+    const onMove = (e: MouseEvent) => {
+      const origin = dragOriginRef.current;
+      if (!origin) return;
+      const maxH = Math.min(460, Math.floor(window.innerHeight * 0.55));
+      const nextH = Math.max(48, Math.min(maxH, origin.startH + (origin.startY - e.clientY)));
+      setComposerHeight(nextH);
+    };
+    const onUp = () => {
+      setResizingInput(false);
+      dragOriginRef.current = null;
+      try {
+        localStorage.setItem('folio-ai-input-height', String(Math.round(composerHeightRef.current)));
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingInput]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -242,6 +282,19 @@ export const AiPanel: React.FC<AiPanelProps> = ({
         <div ref={endRef} />
       </div>
 
+      <div
+        className={`composer-resizer ${resizingInput ? 'is-resizing' : ''}`}
+        title="上下拖动调整输入框高度"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          dragOriginRef.current = {
+            startY: e.clientY,
+            startH: composerHeightRef.current,
+          };
+          setResizingInput(true);
+        }}
+      />
+
       <div className="ai-composer">
         {pendingImage && (
           <div className="ai-image-preview">
@@ -302,6 +355,7 @@ export const AiPanel: React.FC<AiPanelProps> = ({
         <div className="ai-input-row">
           <textarea
             className="textarea"
+            style={{ height: composerHeight, minHeight: 48, maxHeight: 460 }}
             placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -332,6 +386,8 @@ export const AiPanel: React.FC<AiPanelProps> = ({
             </button>
           )}
         </div>
+
+        {resizingInput && <div className="resize-drag-shield vertical" />}
 
         <div className="ai-composer-footer">
           <span className="ai-composer-footer-label">Agent 强度</span>

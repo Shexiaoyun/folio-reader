@@ -801,6 +801,9 @@ button {
   cursor: col-resize;
   background: transparent;
 }
+.resize-drag-shield.vertical {
+  cursor: row-resize;
+}
 .sidebar {
   width: 400px;
   min-width: 300px;
@@ -1011,6 +1014,33 @@ button {
   padding-top: 6px;
   border-top: 1px solid var(--border);
 }
+.composer-resizer {
+  height: 7px;
+  margin-top: -3px;
+  margin-bottom: -4px;
+  cursor: row-resize;
+  position: relative;
+  z-index: 10;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.composer-resizer::before {
+  content: '';
+  width: 36px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  opacity: 0.55;
+  transition: background 0.14s ease, opacity 0.14s ease, width 0.14s ease;
+}
+.composer-resizer:hover::before,
+.composer-resizer.is-resizing::before {
+  width: 56px;
+  background: var(--accent);
+  opacity: 1;
+}
 .ai-composer {
   border-top: 1px solid var(--border);
   padding: 10px 12px 12px;
@@ -1059,9 +1089,9 @@ button {
   align-items: flex-end;
 }
 .ai-input-row .textarea {
-  min-height: 54px;
-  max-height: 140px;
-  resize: vertical;
+  min-height: 48px;
+  max-height: 460px;
+  resize: none;
   padding: 8px 10px;
 }
 .ai-error {
