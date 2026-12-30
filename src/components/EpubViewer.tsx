@@ -117,6 +117,121 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
     const onFontSizeChangeRef = useRef(onFontSizeChange);
     onFontSizeChangeRef.current = onFontSizeChange;
 
+    const resolveAndDisplay = async (rawTarget: string) => {
+      const rendition = renditionRef.current;
+      const epub = bookRef.current;
+      if (!rendition || !epub || !rawTarget) return;
+
+      onSelection(null);
+
+      // CFI target goes directly to epubjs
+      if (rawTarget.startsWith('epubcfi(')) {
+        try {
+          await rendition.display(rawTarget);
+        } catch (err) {
+          console.error('EPUB CFI display error:', err);
+        }
+        return;
+      }
+
+      const [rawPath, rawHash] = rawTarget.split('#');
+      const safeDecode = (s: string) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          return s;
+        }
+      };
+      const normalizePath = (s: string) =>
+        safeDecode(s)
+          .replace(/\\/g, '/')
+          .replace(/^(\.\.?\/)+/, '')
+          .replace(/^\/+/, '')
+          .toLowerCase();
+      const baseName = (s: string) => {
+        const n = normalizePath(s);
+        const idx = n.lastIndexOf('/');
+        return idx >= 0 ? n.slice(idx + 1) : n;
+      };
+
+      const targetNorm = normalizePath(rawPath);
+      const targetBase = baseName(rawPath);
+
+      // Search spineItems directly to avoid epubjs `spineByHref[x] || ...` bugs (e.g. index 0 or path prefix mismatches)
+      const spineItems = (
+        (epub.spine as unknown as {
+          spineItems?: Array<{ href: string; canonical?: string; index: number }>;
+          items?: Array<{ href: string; canonical?: string; index: number }>;
+        }).spineItems ??
+        (epub.spine as unknown as {
+          items?: Array<{ href: string; canonical?: string; index: number }>;
+        }).items ??
+        []
+      );
+
+      let matched =
+        spineItems.find((it) => it.href === rawPath) ??
+        spineItems.find((it) => normalizePath(it.href) === targetNorm) ??
+        spineItems.find((it) => it.canonical && normalizePath(it.canonical) === targetNorm) ??
+        spineItems.find((it) => {
+          const itemNorm = normalizePath(it.href);
+          return (
+            Boolean(targetNorm) &&
+            (itemNorm.endsWith(`/${targetNorm}`) || targetNorm.endsWith(`/${itemNorm}`))
+          );
+        }) ??
+        spineItems.find((it) => targetBase && baseName(it.href) === targetBase);
+
+      const scrollToHash = () => {
+        const scrollContainer = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+        if (!rawHash) {
+          if (scrollContainer) scrollContainer.scrollTop = 0;
+          return;
+        }
+        const decodedHash = safeDecode(rawHash);
+        const iframe = containerRef.current?.querySelector('iframe');
+        const doc = iframe?.contentDocument;
+        if (!doc) return;
+        const anchor =
+          doc.getElementById(decodedHash) ??
+          doc.getElementById(rawHash) ??
+          doc.querySelector(`[name="${decodedHash.replace(/"/g, '\\"')}"]`);
+        if (anchor) {
+          if (scrollContainer && iframe) {
+            const rect = anchor.getBoundingClientRect();
+            const docScrollY = iframe.contentWindow?.scrollY || doc.documentElement?.scrollTop || 0;
+            const targetTop = Math.max(0, iframe.offsetTop + rect.top + docScrollY - 24);
+            scrollContainer.scrollTo({ top: targetTop, behavior: 'smooth' });
+          } else {
+            anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+      };
+
+      // Same-chapter fragment link (e.g. "#section-2")
+      if (!rawPath && rawHash) {
+        scrollToHash();
+        return;
+      }
+
+      const displayTarget = matched ? matched.index : rawPath;
+      try {
+        await rendition.display(displayTarget as unknown as string);
+      } catch (err) {
+        try {
+          await rendition.display(rawTarget);
+        } catch {
+          console.error('EPUB TOC navigation failed:', rawTarget, err);
+          return;
+        }
+      }
+
+      // Manually ensure scroll container jumps to fragment anchor (or top of chapter) in scrolled-doc mode
+      requestAnimationFrame(() => {
+        setTimeout(scrollToHash, 100);
+      });
+    };
+
     useImperativeHandle(ref, () => ({
       prev: () => {
         onSelection(null);
@@ -127,8 +242,7 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
         renditionRef.current?.next();
       },
       goTo: (target: string) => {
-        onSelection(null);
-        renditionRef.current?.display(target);
+        resolveAndDisplay(target).catch(() => {});
       },
       getCurrentChapterText: () => {
         try {
