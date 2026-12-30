@@ -199,9 +199,15 @@ const PdfPageItem: React.FC<PdfPageItemProps> = React.memo(
     const handleMouseUp = () => {
       if (handActive) return;
       const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || !frameRef.current) return;
+      if (!sel || sel.isCollapsed || !frameRef.current) {
+        onSelection(null);
+        return;
+      }
       const text = sel.toString().replace(/\s+/g, ' ').trim();
-      if (!text) return;
+      if (!text) {
+        onSelection(null);
+        return;
+      }
 
       const range = sel.getRangeAt(0);
       if (!frameRef.current.contains(range.commonAncestorContainer)) return;

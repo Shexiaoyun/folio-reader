@@ -136,6 +136,30 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     window.folioAPI.listChats(book.id).then(setMessages).catch(console.error);
   }, [book.id]);
 
+  // Dismiss selection popover when clicking anywhere outside it or scrolling the reader
+  useEffect(() => {
+    if (!selection) return;
+
+    const handleGlobalMouseDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('.selection-popover')) return;
+      setSelection(null);
+    };
+
+    const handleScroll = (e: Event) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('.sidebar')) return;
+      setSelection(null);
+    };
+
+    document.addEventListener('mousedown', handleGlobalMouseDown, true);
+    document.addEventListener('scroll', handleScroll, true);
+    return () => {
+      document.removeEventListener('mousedown', handleGlobalMouseDown, true);
+      document.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [selection]);
+
   // Listen for streaming AI chunks from main process
   useEffect(() => {
     const unsubscribe = window.folioAPI.onAiChunk((event) => {

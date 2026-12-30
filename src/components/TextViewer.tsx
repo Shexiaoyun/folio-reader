@@ -178,9 +178,15 @@ export const TextViewer: React.FC<TextViewerProps> = ({
 
   const handleMouseUp = () => {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !paperRef.current) return;
+    if (!sel || sel.isCollapsed || !paperRef.current) {
+      onSelection(null);
+      return;
+    }
     const text = sel.toString().replace(/\s+/g, ' ').trim();
-    if (!text) return;
+    if (!text) {
+      onSelection(null);
+      return;
+    }
     const range = sel.getRangeAt(0);
     if (!paperRef.current.contains(range.commonAncestorContainer)) return;
 
