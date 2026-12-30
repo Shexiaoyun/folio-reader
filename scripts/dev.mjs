@@ -37,6 +37,13 @@ function run(cmd, args, env = {}) {
 }
 
 async function main() {
+  const assets = run(process.execPath, ['scripts/copy-pdfjs-assets.mjs']);
+  await new Promise((resolve, reject) => {
+    assets.on('exit', (code) =>
+      code === 0 ? resolve() : reject(new Error(`Copy pdfjs assets failed (${code})`))
+    );
+  });
+
   const tscBuild = run(npmCmd, ['run', 'build:main']);
   await new Promise((resolve, reject) => {
     tscBuild.on('exit', (code) =>

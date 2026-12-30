@@ -18,6 +18,22 @@ import { getHighlightMeta } from '../utils';
 
 GlobalWorkerOptions.workerPort = new PdfWorker();
 
+class IpcCMapReaderFactory {
+  async fetch({ name }: { name: string }) {
+    const data = await window.folioAPI.readPdfAsset('cmaps', `${name}.bcmap`);
+    return {
+      cMapData: data,
+      isCompressed: true,
+    };
+  }
+}
+
+class IpcStandardFontDataFactory {
+  async fetch({ filename }: { filename: string }) {
+    return window.folioAPI.readPdfAsset('standard_fonts', filename);
+  }
+}
+
 interface PdfViewerProps {
   book: BookRecord;
   annotations: Annotation[];
@@ -71,7 +87,14 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
       try {
         const bytes = await window.folioAPI.readBookFile(book.filePath);
         if (cancelled) return;
-        const loadingTask = getDocument({ data: bytes });
+        const loadingTask = getDocument({
+          data: bytes,
+          cMapPacked: true,
+          useSystemFonts: true,
+          useWorkerFetch: false,
+          CMapReaderFactory: IpcCMapReaderFactory,
+          StandardFontDataFactory: IpcStandardFontDataFactory,
+        } as Parameters<typeof getDocument>[0]);
         loadedDoc = await loadingTask.promise;
         if (cancelled) {
           await loadedDoc.destroy();

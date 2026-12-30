@@ -33,12 +33,14 @@ import {
 let mainWindow: BrowserWindow | null = null;
 
 function createWindow(): void {
+  const iconCandidate = path.join(app.getAppPath(), 'build', 'icon.ico');
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
     minWidth: 960,
     minHeight: 640,
     title: 'Folio Reader',
+    icon: iconCandidate,
     backgroundColor: '#f6f1e7',
     autoHideMenuBar: true,
     webPreferences: {
@@ -128,6 +130,50 @@ function registerIpcHandlers(): void {
       } catch {
         return buf.toString('utf-8');
       }
+    }
+  });
+
+  ipcMain.handle(
+    'pdfjs:read-asset',
+    async (_event, kind: 'cmaps' | 'standard_fonts', name: string) => {
+      if (kind !== 'cmaps' && kind !== 'standard_fonts') {
+        throw new Error('Invalid pdfjs asset kind');
+      }
+      const safeName = path.basename(name);
+      if (!safeName || safeName !== name) {
+        throw new Error('Invalid pdfjs asset name');
+      }
+      const candidates = [
+        path.join(__dirname, '../../renderer/pdfjs', kind, safeName),
+        path.join(app.getAppPath(), 'node_modules/pdfjs-dist', kind, safeName),
+        path.join(process.cwd(), 'node_modules/pdfjs-dist', kind, safeName),
+      ];
+      for (const candidate of candidates) {
+        try {
+          const buf = await fs.readFile(candidate);
+          return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        } catch {
+          // try next candidate
+        }
+      }
+      throw new Error(`Missing pdfjs asset: ${kind}/${safeName}`);
+    }
+  );
+
+  ipcMain.handle('app:get-login-item', () => {
+    try {
+      return app.getLoginItemSettings().openAtLogin;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('app:set-login-item', (_event, openAtLogin: boolean) => {
+    try {
+      app.setLoginItemSettings({ openAtLogin: Boolean(openAtLogin) });
+      return app.getLoginItemSettings().openAtLogin;
+    } catch {
+      return false;
     }
   });
 

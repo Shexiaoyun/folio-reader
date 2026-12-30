@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, X, XCircle } from 'lucide-react';
 import type { AppSettings, TriliumTestResult } from '../../shared/types';
 
@@ -25,6 +25,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TriliumTestResult | null>(null);
   const [saving, setSaving] = useState(false);
+  const [openAtLogin, setOpenAtLogin] = useState(false);
+
+  useEffect(() => {
+    window.folioAPI.getOpenAtLogin().then(setOpenAtLogin).catch(() => {});
+  }, []);
 
   const handleTestTrilium = async () => {
     setTesting(true);
@@ -45,6 +50,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSubmit = async () => {
     setSaving(true);
     try {
+      await window.folioAPI.setOpenAtLogin(openAtLogin).catch(() => false);
       await onSave(draft);
       onClose();
     } finally {
@@ -264,6 +270,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>{testResult.message}</span>
               </div>
             )}
+          </section>
+
+          {/* General / Startup Section */}
+          <section className="form-section">
+            <h4 className="form-section-title">
+              <span>客户端启动</span>
+            </h4>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={openAtLogin}
+                onChange={(e) => setOpenAtLogin(e.target.checked)}
+              />
+              开机自动启动 Folio Reader
+            </label>
+            <span className="form-hint">
+              打包为独立 .exe 后生效；开启后 Windows 登录时会自动启动客户端。
+            </span>
           </section>
         </div>
 

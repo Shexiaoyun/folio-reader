@@ -89,6 +89,26 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const messagesRef = useRef<AiChatMessage[]>([]);
   messagesRef.current = messages;
   const saveProgressTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const pendingPatchRef = useRef<Partial<BookRecord> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (saveProgressTimerRef.current) {
+        window.clearTimeout(saveProgressTimerRef.current);
+        saveProgressTimerRef.current = null;
+      }
+      if (pendingPatchRef.current) {
+        const patch = pendingPatchRef.current;
+        pendingPatchRef.current = null;
+        window.folioAPI
+          .updateBook(book.id, { ...patch, lastOpenedAt: new Date().toISOString() })
+          .catch(() => {});
+      }
+    };
+  }, [book.id]);
 
   // Load persisted annotations and chats for this book
   useEffect(() => {
@@ -163,20 +183,40 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const scheduleBookUpdate = useCallback(
     (patch: Partial<BookRecord>) => {
+      pendingPatchRef.current = { ...(pendingPatchRef.current ?? {}), ...patch };
       if (saveProgressTimerRef.current) {
         window.clearTimeout(saveProgressTimerRef.current);
       }
       saveProgressTimerRef.current = window.setTimeout(() => {
+        saveProgressTimerRef.current = null;
+        const toSave = pendingPatchRef.current;
+        pendingPatchRef.current = null;
+        if (!toSave) return;
         window.folioAPI
-          .updateBook(book.id, { ...patch, lastOpenedAt: new Date().toISOString() })
+          .updateBook(book.id, { ...toSave, lastOpenedAt: new Date().toISOString() })
           .then((updated) => {
-            if (updated) onBookUpdated(updated);
+            if (updated && mountedRef.current) onBookUpdated(updated);
           })
           .catch(() => {});
       }, 300);
     },
     [book.id, onBookUpdated]
   );
+
+  const handleBack = useCallback(() => {
+    if (saveProgressTimerRef.current) {
+      window.clearTimeout(saveProgressTimerRef.current);
+      saveProgressTimerRef.current = null;
+    }
+    if (pendingPatchRef.current) {
+      const toSave = pendingPatchRef.current;
+      pendingPatchRef.current = null;
+      window.folioAPI
+        .updateBook(book.id, { ...toSave, lastOpenedAt: new Date().toISOString() })
+        .catch(() => {});
+    }
+    onBack();
+  }, [book.id, onBack]);
 
   // Sync PDF page changes
   useEffect(() => {
@@ -465,7 +505,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     <div className="reader-root">
       <header className="reader-topbar">
         <div className="topbar-left">
-          <button className="btn btn-ghost btn-sm" onClick={onBack}>
+          <button className="btn btn-ghost btn-sm" onClick={handleBack}>
             <ArrowLeft size={15} />
             书架
           </button>

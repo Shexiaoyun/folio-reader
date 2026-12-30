@@ -107,7 +107,7 @@ export const App: React.FC = () => {
             refreshBooks().catch(() => {});
           }}
           onBookUpdated={(updated) => {
-            setActiveBook(updated);
+            setActiveBook((prev) => (prev && prev.id === updated.id ? updated : prev));
             setBooks((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
           }}
           onUpdateSettings={handleUpdateSettings}

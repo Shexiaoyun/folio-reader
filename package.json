@@ -4,12 +4,43 @@
   "description": "Local desktop AI reading tool supporting PDF, EPUB, TXT/Markdown, annotations, and Trilium Notes integration.",
   "main": "dist/main/electron/main.js",
   "scripts": {
+    "prebuild:renderer": "node scripts/copy-pdfjs-assets.mjs",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.main.json",
     "build": "npm run build:renderer && npm run build:main",
+    "dist": "npm run build && electron-builder --win",
+    "dist:dir": "npm run build && electron-builder --win dir",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.main.json --noEmit",
     "start": "npm run build && electron .",
     "dev": "node scripts/dev.mjs"
+  },
+  "build": {
+    "appId": "com.folioreader.app",
+    "productName": "Folio Reader",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "dir",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "${productName}.exe"
+    }
   },
   "keywords": [
     "reader",
@@ -34,6 +65,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^35.0.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0"
   }

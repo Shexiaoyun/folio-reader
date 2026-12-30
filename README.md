@@ -36,7 +36,16 @@ npm run build
 
 # 启动已构建的客户端
 npm start
+
+# 打包为 Windows 解压直启版 (.exe，推荐，启动最快且无需下载 NSIS)
+npm run dist:dir
+# 产物位置：release/win-unpacked/Folio Reader.exe
+
+# 若网络可访问 GitHub，也可打包单文件绿色版
+npm run dist
 ```
+
+> 提示：在客户端右上角「设置 → 客户端启动」中可勾选「开机自动启动 Folio Reader」（打包为 `.exe` 后生效）。
 
 ## Trilium Notes 配置说明
 
