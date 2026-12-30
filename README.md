@@ -11,10 +11,18 @@
 - **划线、高亮与批注**：
   - 选中文本弹出悬浮工具条：5 色高亮、下划线、添加批注、AI 解释、直发 Trilium
   - 右侧笔记面板支持点击回跳原文、编辑批注、切换颜色与样式、删除
-- **AI 阅读解释**：
+- **AI 阅读解释（三档 Agent 强度）**：
   - 通过 Electron 主进程直连任何 OpenAI 兼容接口（OpenAI、DeepSeek、Ollama、LM Studio、硅基流动等），无 CORS 问题
-  - 支持 SSE 流式输出、快捷提示词（深度解释 / 翻译 / 提炼要点 / 举例 / 批判思考）、多轮追问
+  - 支持 SSE 流式输出、快捷提示词、多轮追问、**框选截图多模态提问**（适配扫描版 / 图片型 PDF）
+  - 右侧 AI 栏底部可一键切换 **Agent 强度**：
+    - **低强度**：仅发送选中文本/截图（省 Token）
+    - **中强度**：附带当前整页 / 当前章节正文精读（默认）
+    - **高强度**：Agent 方式在全书中自动搜索与阅读相关页/段落交叉印证，并标注参考来源
   - 一键将 AI 解释保存为批注，或直接推送到 Trilium
+- **可自定义阅读工作区**：
+  - 暖纸 / 纯白 / 夜间三套主题
+  - 右侧边栏支持左右拖动调整宽度、AI 输入框支持顶部上下拖动调整高度，并自动记住偏好
+  - 支持开机自动启动（打包为 `.exe` 后在设置中开启）
 - **Trilium Notes 集成（ETAPI）**：
   - 支持连接测试、单条批注推送、AI 问答直发、整本书笔记汇总导出
   - 可开启「按书籍自动归档」，自动在 Trilium 中为每本书创建 `《书名》阅读笔记` 父节点
@@ -74,23 +82,30 @@ electron/
   main.ts            # Electron 主进程与 IPC 路由
   preload.ts         # 安全预加载桥接 (contextBridge)
   storage.ts         # 本地 JSON 持久化（书架/批注/对话/设置）
-  ai-service.ts      # OpenAI 兼容流式 AI 客户端
+  book-index.ts      # 高强度 Agent 本地全文检索索引
+  ai-service.ts      # OpenAI 兼容流式 AI 与 Agent 循环
   trilium-service.ts # Trilium ETAPI 客户端
 shared/
   types.ts           # 主进程与渲染进程共享类型
 src/
   components/
-    LibraryView.tsx      # 书架与拖拽导入
-    ReaderView.tsx       # 阅读器主布局与业务联动
-    PdfViewer.tsx        # PDF 阅读器与坐标高亮
-    EpubViewer.tsx       # EPUB 阅读器与 CFI 高亮
-    TextViewer.tsx       # TXT / Markdown 阅读器
-    SelectionPopover.tsx # 划词悬浮工具栏
-    AiPanel.tsx          # AI 流式解释侧栏
-    NotesPanel.tsx       # 批注与 Trilium 同步侧栏
-    SettingsModal.tsx    # AI 与 Trilium 设置弹窗
+    LibraryView.tsx       # 书架与拖拽导入
+    ReaderView.tsx        # 阅读器主布局与业务联动
+    PdfViewer.tsx         # PDF 连续滚动、CMap 中文支持与抓手工具
+    EpubViewer.tsx        # EPUB 竖向滚动阅读器与 CFI 高亮
+    TextViewer.tsx        # TXT / Markdown 阅读器
+    SelectionPopover.tsx  # 划词悬浮工具栏
+    ScreenshotOverlay.tsx # 框选截图提问遮罩
+    AiPanel.tsx           # AI 流式解释侧栏（含底部强度切换与高度调节）
+    NotesPanel.tsx        # 批注与 Trilium 同步侧栏
+    SettingsModal.tsx     # AI、Trilium 与开机启动设置弹窗
   styles.css         # 暖纸 / 纯白 / 夜间三套主题样式
   utils.ts           # 公共工具与高亮色板
 scripts/
-  dev.mjs            # Windows 友好的开发启动脚本
+  copy-pdfjs-assets.mjs # 构建前复制 pdfjs CMap 与标准字体
+  dev.mjs               # Windows 友好的开发启动脚本
 ```
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源。
