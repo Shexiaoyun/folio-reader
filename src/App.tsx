@@ -101,6 +101,7 @@ export const App: React.FC = () => {
       {activeBook ? (
         <ReaderView
           book={activeBook}
+          allBooks={books}
           settings={settings}
           onBack={() => {
             setActiveBook(null);
@@ -110,6 +111,7 @@ export const App: React.FC = () => {
             setActiveBook((prev) => (prev && prev.id === updated.id ? updated : prev));
             setBooks((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
           }}
+          onImportBooks={handleImport}
           onUpdateSettings={handleUpdateSettings}
           onOpenSettings={() => setShowSettings(true)}
           onToast={showToast}

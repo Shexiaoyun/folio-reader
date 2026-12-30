@@ -17,6 +17,7 @@ interface TextViewerProps {
   annotations: Annotation[];
   fontSize: number;
   jumpTargetId: string | null;
+  onFontSizeChange?: (nextSize: number) => void;
   onDocumentLoaded: (info: { toc: TocItem[] }) => void;
   onProgressChange: (ratio: number) => void;
   onSelection: (payload: SelectionPayload | null) => void;
@@ -37,6 +38,7 @@ export const TextViewer = React.forwardRef<TextViewerHandle, TextViewerProps>(
       annotations,
       fontSize,
       jumpTargetId,
+      onFontSizeChange,
       onDocumentLoaded,
       onProgressChange,
       onSelection,
@@ -50,6 +52,24 @@ export const TextViewer = React.forwardRef<TextViewerHandle, TextViewerProps>(
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const paperRef = useRef<HTMLDivElement | null>(null);
     const restoredScrollRef = useRef(false);
+    const fontSizeRef = useRef(fontSize);
+    fontSizeRef.current = fontSize;
+
+    // Ctrl + Wheel zoom for TXT / Markdown
+    useEffect(() => {
+      const el = scrollRef.current;
+      if (!el || !onFontSizeChange) return;
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const delta = e.deltaY < 0 ? 1 : -1;
+        const next = Math.max(12, Math.min(32, fontSizeRef.current + delta));
+        if (next !== fontSizeRef.current) onFontSizeChange(next);
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onWheel);
+    }, [loading, onFontSizeChange]);
 
     useImperativeHandle(
       ref,

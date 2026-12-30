@@ -24,6 +24,7 @@ interface EpubViewerProps {
   annotations: Annotation[];
   theme: ReaderTheme;
   fontSize: number;
+  onFontSizeChange: (nextSize: number) => void;
   onDocumentLoaded: (info: { toc: TocItem[]; title?: string; author?: string }) => void;
   onLocationChange: (cfi: string, progress: number, label?: string) => void;
   onSelection: (payload: SelectionPayload | null) => void;
@@ -93,6 +94,7 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       annotations,
       theme,
       fontSize,
+      onFontSizeChange,
       onDocumentLoaded,
       onLocationChange,
       onSelection,
@@ -110,6 +112,10 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
     const currentChapterRef = useRef<string>('');
     const annotationsRef = useRef<Annotation[]>(annotations);
     annotationsRef.current = annotations;
+    const fontSizeRef = useRef(fontSize);
+    fontSizeRef.current = fontSize;
+    const onFontSizeChangeRef = useRef(onFontSizeChange);
+    onFontSizeChangeRef.current = onFontSizeChange;
 
     useImperativeHandle(ref, () => ({
       prev: () => {
@@ -289,6 +295,39 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
             onSelection(null);
           });
 
+          // Support Ctrl+Wheel and Ctrl+Plus/Minus/0 zooming inside EPUB iframe
+          rendition.hooks.content.register((contents: { window: Window }) => {
+            const win = contents.window;
+            if (!win) return;
+            win.addEventListener(
+              'wheel',
+              (e: WheelEvent) => {
+                if (!e.ctrlKey && !e.metaKey) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const delta = e.deltaY < 0 ? 1 : -1;
+                const next = Math.max(12, Math.min(32, fontSizeRef.current + delta));
+                if (next !== fontSizeRef.current) {
+                  onFontSizeChangeRef.current(next);
+                }
+              },
+              { passive: false }
+            );
+            win.addEventListener('keydown', (e: KeyboardEvent) => {
+              if (!e.ctrlKey && !e.metaKey) return;
+              if (e.key === '=' || e.key === '+') {
+                e.preventDefault();
+                onFontSizeChangeRef.current(Math.min(32, fontSizeRef.current + 1));
+              } else if (e.key === '-') {
+                e.preventDefault();
+                onFontSizeChangeRef.current(Math.max(12, fontSizeRef.current - 1));
+              } else if (e.key === '0') {
+                e.preventDefault();
+                onFontSizeChangeRef.current(16);
+              }
+            });
+          });
+
           await rendition.display(book.currentCfi || undefined);
           setReady(true);
           setLoading(false);
@@ -318,6 +357,24 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [book.id, book.filePath]);
+
+    // Support Ctrl+Wheel on the outer EPUB mount area as well
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const delta = e.deltaY < 0 ? 1 : -1;
+        const next = Math.max(12, Math.min(32, fontSizeRef.current + delta));
+        if (next !== fontSizeRef.current) {
+          onFontSizeChangeRef.current(next);
+        }
+      };
+      el.addEventListener('wheel', onWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onWheel);
+    }, []);
 
     // Update theme / fontSize dynamically and re-expand scrolled iframe height
     useEffect(() => {

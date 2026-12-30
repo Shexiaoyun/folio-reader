@@ -37,6 +37,7 @@ export interface BookRecord {
   progress: number; // 0..100
   currentPage?: number;
   totalPages?: number;
+  pdfZoom?: number;
   currentCfi?: string;
   scrollRatio?: number;
   triliumBookNoteId?: string;
@@ -95,6 +96,7 @@ export interface AppSettings {
   trilium: TriliumSettings;
   theme: ReaderTheme;
   fontSize: number;
+  defaultPdfZoom: number;
   sidebarWidth: number;
 }
 
@@ -188,5 +190,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   theme: 'paper',
   fontSize: 16,
+  defaultPdfZoom: 1.0,
   sidebarWidth: 400,
 };

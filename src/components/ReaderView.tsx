@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookText,
   Camera,
   ChevronLeft,
   ChevronRight,
+  Columns2,
+  FolderOpen,
   Hand,
   List,
   Minus,
@@ -16,6 +18,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -31,9 +34,13 @@ import type {
   TocItem,
 } from '../../shared/types';
 import { getFormatBadge, uid } from '../utils';
-import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
-import { EpubViewer, type EpubViewerHandle } from './EpubViewer';
-import { TextViewer, type TextViewerHandle } from './TextViewer';
+import {
+  DocumentPane,
+  type DocumentPaneHandle,
+  type DragTabInfo,
+  type EditorGroup,
+  type PaneSnapshot,
+} from './DocumentPane';
 import { SelectionPopover } from './SelectionPopover';
 import { NotesPanel } from './NotesPanel';
 import { AiPanel } from './AiPanel';
@@ -43,119 +50,225 @@ type SidebarTab = 'notes' | 'ai' | 'toc';
 
 interface ReaderViewProps {
   book: BookRecord;
+  allBooks: BookRecord[];
   settings: AppSettings;
   onBack: () => void;
   onBookUpdated: (book: BookRecord) => void;
+  onImportBooks: () => Promise<void>;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onOpenSettings: () => void;
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
+const MAX_GROUPS = 3;
+
 export const ReaderView: React.FC<ReaderViewProps> = ({
-  book,
+  book: initialBook,
+  allBooks,
   settings,
   onBack,
   onBookUpdated,
+  onImportBooks,
   onUpdateSettings,
   onOpenSettings,
   onToast,
 }) => {
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [messages, setMessages] = useState<AiChatMessage[]>([]);
-  const [toc, setToc] = useState<TocItem[]>([]);
+  // VS Code-style editor groups (1 to 3 side-by-side split panes)
+  const [groups, setGroups] = useState<EditorGroup[]>(() => {
+    const firstTabId = uid();
+    return [
+      {
+        id: uid(),
+        tabs: [{ tabId: firstTabId, bookId: initialBook.id, initialPage: initialBook.currentPage }],
+        activeTabId: firstTabId,
+        flexWeight: 1,
+      },
+    ];
+  });
+  const [activeGroupId, setActiveGroupId] = useState<string>(() => groups[0].id);
+  const [paneSnapshots, setPaneSnapshots] = useState<Record<string, PaneSnapshot>>({});
+  const [draggingTab, setDraggingTab] = useState<DragTabInfo | null>(null);
+  const [resizingGroupIdx, setResizingGroupIdx] = useState<number | null>(null);
+  const [pickerTargetGroupId, setPickerTargetGroupId] = useState<string | null>(null);
+
+  // Per-book caches (so split panes viewing the same PDF share live highlights!)
+  const [annotationsByBook, setAnnotationsByBook] = useState<Map<string, Annotation[]>>(
+    () => new Map()
+  );
+  const [chatsByBook, setChatsByBook] = useState<Map<string, AiChatMessage[]>>(() => new Map());
+
+  // Right utility sidebar (AI / Notes / TOC)
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number>(
     Math.max(300, Math.min(720, settings.sidebarWidth || 400))
   );
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [activeTab, setActiveTab] = useState<SidebarTab>('ai');
-  const [selection, setSelection] = useState<SelectionPayload | null>(null);
+
+  const [selection, setSelection] = useState<{
+    bookId: string;
+    payload: SelectionPayload;
+  } | null>(null);
   const [pendingAiContext, setPendingAiContext] = useState<SelectionPayload | null>(null);
   const [pendingImage, setPendingImage] = useState<{
     dataUrl: string;
     locationLabel?: string;
   } | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [handTool, setHandTool] = useState(false);
   const [focusedAnnotationId, setFocusedAnnotationId] = useState<string | null>(null);
-  const [jumpTextAnnId, setJumpTextAnnId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [exportingAll, setExportingAll] = useState(false);
+  const [pdfPageInput, setPdfPageInput] = useState<string>(String(initialBook.currentPage ?? 1));
 
-  // Note creation modal state
   const [noteModal, setNoteModal] = useState<{
+    bookId: string;
     selection: SelectionPayload;
     color: HighlightColor;
     note: string;
   } | null>(null);
 
-  // PDF state
-  const [pdfPage, setPdfPage] = useState<number>(book.currentPage ?? 1);
-  const [pdfPageInput, setPdfPageInput] = useState<string>(String(book.currentPage ?? 1));
-  const [pdfTotalPages, setPdfTotalPages] = useState<number>(book.totalPages ?? 0);
-  const [pdfZoom, setPdfZoom] = useState<number>(1.0);
-
-  const pdfRef = useRef<PdfViewerHandle | null>(null);
-  const epubRef = useRef<EpubViewerHandle | null>(null);
-  const textRef = useRef<TextViewerHandle | null>(null);
-  const indexedBookIdRef = useRef<string | null>(null);
+  const paneRefs = useRef<Map<string, DocumentPaneHandle>>(new Map());
+  const groupsAreaRef = useRef<HTMLDivElement | null>(null);
   const activeStreamIdRef = useRef<string | null>(null);
-  const streamTargetMsgIdRef = useRef<string | null>(null);
-  const messagesRef = useRef<AiChatMessage[]>([]);
-  messagesRef.current = messages;
-  const saveProgressTimerRef = useRef<number | null>(null);
+  const streamTargetRef = useRef<{ bookId: string; msgId: string } | null>(null);
+  const chatsByBookRef = useRef(chatsByBook);
+  chatsByBookRef.current = chatsByBook;
+  const indexedBooksRef = useRef<Set<string>>(new Set());
+  const progressTimersRef = useRef<Map<string, number>>(new Map());
+  const pendingPatchesRef = useRef<Map<string, Partial<BookRecord>>>(new Map());
   const mountedRef = useRef(true);
-  const pendingPatchRef = useRef<Partial<BookRecord> | null>(null);
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const groupDragRef = useRef<{
+    idx: number;
+    startX: number;
+    leftW: number;
+    rightW: number;
+    totalPx: number;
+  } | null>(null);
 
+  const booksById = useMemo(() => {
+    const map = new Map<string, BookRecord>();
+    map.set(initialBook.id, initialBook);
+    for (const b of allBooks) map.set(b.id, b);
+    return map;
+  }, [allBooks, initialBook]);
+
+  const activeGroup = groups.find((g) => g.id === activeGroupId) ?? groups[0];
+  const activeTabObj =
+    activeGroup?.tabs.find((t) => t.tabId === activeGroup.activeTabId) ?? activeGroup?.tabs[0];
+  const activeBook =
+    (activeTabObj ? booksById.get(activeTabObj.bookId) : undefined) ?? initialBook;
+  const activeSnapshot = paneSnapshots[activeGroup?.id ?? ''];
+  const activePage = activeSnapshot?.pdfPage ?? activeBook.currentPage ?? 1;
+  const activeTotalPages = activeSnapshot?.pdfTotalPages ?? activeBook.totalPages ?? 0;
+  const activeZoom = activeSnapshot?.pdfZoom ?? activeBook.pdfZoom ?? settings.defaultPdfZoom ?? 1.0;
+  const activeHandTool = activeSnapshot?.handTool ?? false;
+  const activeToc: TocItem[] = activeSnapshot?.toc ?? [];
+
+  const activeAnnotations = annotationsByBook.get(activeBook.id) ?? [];
+  const activeMessages = chatsByBook.get(activeBook.id) ?? [];
+
+  // Keep page input in sync with focused pane
+  useEffect(() => {
+    setPdfPageInput(String(activePage));
+  }, [activePage, activeGroup?.id, activeBook.id]);
+
+  // Load annotations & chats for every opened book lazily
+  const ensureBookDataLoaded = useCallback((bookId: string) => {
+    window.folioAPI
+      .listAnnotations(bookId)
+      .then((list) => {
+        if (!mountedRef.current) return;
+        setAnnotationsByBook((prev) => {
+          const next = new Map(prev);
+          next.set(bookId, list);
+          return next;
+        });
+      })
+      .catch(console.error);
+
+    window.folioAPI
+      .listChats(bookId)
+      .then((list) => {
+        if (!mountedRef.current) return;
+        setChatsByBook((prev) => {
+          const next = new Map(prev);
+          next.set(bookId, list);
+          return next;
+        });
+      })
+      .catch(console.error);
+  }, []);
+
+  useEffect(() => {
+    ensureBookDataLoaded(initialBook.id);
+  }, [initialBook.id, ensureBookDataLoaded]);
+
+  // Cleanup debounced progress timers on unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (saveProgressTimerRef.current) {
-        window.clearTimeout(saveProgressTimerRef.current);
-        saveProgressTimerRef.current = null;
-      }
-      if (pendingPatchRef.current) {
-        const patch = pendingPatchRef.current;
-        pendingPatchRef.current = null;
+      progressTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      progressTimersRef.current.clear();
+      pendingPatchesRef.current.forEach((patch, bId) => {
         window.folioAPI
-          .updateBook(book.id, { ...patch, lastOpenedAt: new Date().toISOString() })
+          .updateBook(bId, { ...patch, lastOpenedAt: new Date().toISOString() })
           .catch(() => {});
-      }
+      });
+      pendingPatchesRef.current.clear();
     };
-  }, [book.id]);
+  }, []);
 
-  // Load persisted annotations and chats for this book
-  useEffect(() => {
-    setSelection(null);
-    setPendingAiContext(null);
-    setPendingImage(null);
-    setCapturing(false);
-    setHandTool(false);
-    setAgentStatus(null);
-    indexedBookIdRef.current = null;
-    setToc([]);
-    setPdfPage(book.currentPage ?? 1);
-    setPdfPageInput(String(book.currentPage ?? 1));
-    setPdfTotalPages(book.totalPages ?? 0);
+  const scheduleBookProgress = useCallback(
+    (bookId: string, patch: Partial<BookRecord>) => {
+      const merged = { ...(pendingPatchesRef.current.get(bookId) ?? {}), ...patch };
+      pendingPatchesRef.current.set(bookId, merged);
+      const prevTimer = progressTimersRef.current.get(bookId);
+      if (prevTimer) window.clearTimeout(prevTimer);
 
-    window.folioAPI.listAnnotations(book.id).then(setAnnotations).catch(console.error);
-    window.folioAPI.listChats(book.id).then(setMessages).catch(console.error);
-  }, [book.id]);
+      const timer = window.setTimeout(() => {
+        progressTimersRef.current.delete(bookId);
+        const toSave = pendingPatchesRef.current.get(bookId);
+        pendingPatchesRef.current.delete(bookId);
+        if (!toSave) return;
+        window.folioAPI
+          .updateBook(bookId, { ...toSave, lastOpenedAt: new Date().toISOString() })
+          .then((updated) => {
+            if (updated && mountedRef.current) onBookUpdated(updated);
+          })
+          .catch(() => {});
+      }, 300);
+      progressTimersRef.current.set(bookId, timer);
+    },
+    [onBookUpdated]
+  );
 
-  const sidebarWidthRef = useRef(sidebarWidth);
-  sidebarWidthRef.current = sidebarWidth;
+  const handleBack = useCallback(() => {
+    progressTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    progressTimersRef.current.clear();
+    pendingPatchesRef.current.forEach((patch, bId) => {
+      window.folioAPI
+        .updateBook(bId, { ...patch, lastOpenedAt: new Date().toISOString() })
+        .catch(() => {});
+    });
+    pendingPatchesRef.current.clear();
+    onBack();
+  }, [onBack]);
 
-  // Sync sidebar width from settings when changed externally
+  // Sync sidebar width from settings
   useEffect(() => {
     if (typeof settings.sidebarWidth === 'number' && !resizingSidebar) {
       setSidebarWidth(Math.max(300, Math.min(820, settings.sidebarWidth)));
     }
   }, [settings.sidebarWidth, resizingSidebar]);
 
-  // Handle right sidebar resize drag (works smoothly even over EPUB iframe)
+  // Right utility sidebar drag resize
   useEffect(() => {
     if (!resizingSidebar) return;
     const onMove = (e: MouseEvent) => {
@@ -175,22 +288,51 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     };
   }, [resizingSidebar, onUpdateSettings]);
 
-  // Dismiss selection popover when clicking anywhere outside it or scrolling the reader
+  // Split editor groups drag resize
+  useEffect(() => {
+    if (resizingGroupIdx === null) return;
+    const onMove = (e: MouseEvent) => {
+      const drag = groupDragRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const sumW = drag.leftW + drag.rightW;
+      const deltaW = (dx / Math.max(1, drag.totalPx)) * sumW;
+      const minW = sumW * 0.2;
+      const nextLeft = Math.max(minW, Math.min(sumW - minW, drag.leftW + deltaW));
+      const nextRight = sumW - nextLeft;
+      setGroups((prev) =>
+        prev.map((g, i) => {
+          if (i === drag.idx) return { ...g, flexWeight: nextLeft };
+          if (i === drag.idx + 1) return { ...g, flexWeight: nextRight };
+          return g;
+        })
+      );
+    };
+    const onUp = () => {
+      setResizingGroupIdx(null);
+      groupDragRef.current = null;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [resizingGroupIdx]);
+
+  // Dismiss selection popover when clicking outside or scrolling
   useEffect(() => {
     if (!selection) return;
-
     const handleGlobalMouseDown = (e: MouseEvent) => {
       const target = e.target as Element | null;
       if (target?.closest?.('.selection-popover')) return;
       setSelection(null);
     };
-
     const handleScroll = (e: Event) => {
       const target = e.target as Element | null;
       if (target?.closest?.('.sidebar')) return;
       setSelection(null);
     };
-
     document.addEventListener('mousedown', handleGlobalMouseDown, true);
     document.addEventListener('scroll', handleScroll, true);
     return () => {
@@ -199,58 +341,49 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     };
   }, [selection]);
 
-  // Listen for streaming AI chunks from main process
+  // Listen for streaming AI chunks
   useEffect(() => {
     const unsubscribe = window.folioAPI.onAiChunk((event) => {
       if (event.requestId !== activeStreamIdRef.current) return;
-      const targetMsgId = streamTargetMsgIdRef.current;
-      if (!targetMsgId) return;
+      const target = streamTargetRef.current;
+      if (!target) return;
 
       if (event.status !== undefined) {
         setAgentStatus(event.status || null);
       }
 
-      setMessages((prev) => {
-        const next = prev.map((m) => {
-          if (m.id !== targetMsgId) return m;
-          return {
-            ...m,
-            content: event.delta ? m.content + event.delta : m.content,
-            sources: event.sources ?? m.sources,
-            isStreaming: !event.done,
-            error: event.error || m.error,
-          };
-        });
+      setChatsByBook((prev) => {
+        const list = prev.get(target.bookId) ?? [];
+        const updatedList = list.map((m) =>
+          m.id !== target.msgId
+            ? m
+            : {
+                ...m,
+                content: event.delta ? m.content + event.delta : m.content,
+                sources: event.sources ?? m.sources,
+                isStreaming: !event.done,
+                error: event.error || m.error,
+              }
+        );
         if (event.done) {
-          window.folioAPI.saveChats(book.id, next).catch(() => {});
+          window.folioAPI.saveChats(target.bookId, updatedList).catch(() => {});
         }
+        const next = new Map(prev);
+        next.set(target.bookId, updatedList);
         return next;
       });
 
       if (event.done) {
         activeStreamIdRef.current = null;
-        streamTargetMsgIdRef.current = null;
+        streamTargetRef.current = null;
         setAgentStatus(null);
         setIsStreaming(false);
       }
     });
-
     return unsubscribe;
-  }, [book.id]);
+  }, []);
 
-  const goToPdfPage = useCallback(
-    (targetPage: number) => {
-      const clamped = Math.max(
-        1,
-        pdfTotalPages > 0 ? Math.min(pdfTotalPages, targetPage) : targetPage
-      );
-      setPdfPage(clamped);
-      pdfRef.current?.scrollToPage(clamped);
-    },
-    [pdfTotalPages]
-  );
-
-  // Keyboard navigation & PDF shortcuts
+  // Global keyboard shortcuts directed at focused pane
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
@@ -259,10 +392,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         setCapturing(true);
         return;
       }
-
       if (e.key === 'Escape') {
         if (capturing) {
           setCapturing(false);
+          return;
+        }
+        if (pickerTargetGroupId) {
+          setPickerTargetGroupId(null);
           return;
         }
         setSelection(null);
@@ -272,105 +408,279 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-      if (book.format === 'pdf' && (e.ctrlKey || e.metaKey)) {
+      const pane = paneRefs.current.get(activeGroupId);
+      if (!pane) return;
+
+      if (e.ctrlKey || e.metaKey) {
         if (e.key === '=' || e.key === '+') {
           e.preventDefault();
-          setPdfZoom((z) => Math.min(3.0, +(z + 0.15).toFixed(2)));
+          if (activeBook.format === 'pdf') {
+            pane.setZoom(activeZoom + 0.15);
+          } else {
+            onUpdateSettings({ fontSize: Math.min(32, settings.fontSize + 1) }).catch(() => {});
+          }
           return;
         }
         if (e.key === '-') {
           e.preventDefault();
-          setPdfZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)));
+          if (activeBook.format === 'pdf') {
+            pane.setZoom(activeZoom - 0.15);
+          } else {
+            onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) }).catch(() => {});
+          }
           return;
         }
         if (e.key === '0') {
           e.preventDefault();
-          setPdfZoom(1.0);
+          if (activeBook.format === 'pdf') {
+            pane.setZoom(1.0);
+          } else {
+            onUpdateSettings({ fontSize: 16 }).catch(() => {});
+          }
           return;
         }
       }
 
-      if (book.format === 'pdf' && e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (
+        activeBook.format === 'pdf' &&
+        e.key.toLowerCase() === 'h' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
         e.preventDefault();
-        setHandTool((h) => !h);
+        pane.toggleHandTool();
         return;
       }
 
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        if (book.format === 'pdf') {
-          if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-            e.preventDefault();
-            goToPdfPage(pdfPage - 1);
-          }
-        } else if (book.format === 'epub' && e.key === 'ArrowLeft') {
-          epubRef.current?.prev();
+        if (activeBook.format === 'pdf') {
+          e.preventDefault();
+          pane.goToPage(activePage - 1);
+        } else if (activeBook.format === 'epub' && e.key === 'ArrowLeft') {
+          pane.prevChapter();
         }
       } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-        if (book.format === 'pdf') {
+        if (activeBook.format === 'pdf') {
           e.preventDefault();
-          goToPdfPage(pdfPage + 1);
-        } else if (book.format === 'epub' && e.key === 'ArrowRight') {
-          epubRef.current?.next();
+          pane.goToPage(activePage + 1);
+        } else if (activeBook.format === 'epub' && e.key === 'ArrowRight') {
+          pane.nextChapter();
         }
-      } else if (e.key === 'Home' && book.format === 'pdf') {
+      } else if (e.key === 'Home' && activeBook.format === 'pdf') {
         e.preventDefault();
-        goToPdfPage(1);
-      } else if (e.key === 'End' && book.format === 'pdf' && pdfTotalPages > 0) {
+        pane.goToPage(1);
+      } else if (e.key === 'End' && activeBook.format === 'pdf' && activeTotalPages > 0) {
         e.preventDefault();
-        goToPdfPage(pdfTotalPages);
+        pane.goToPage(activeTotalPages);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [book.format, pdfPage, pdfTotalPages, capturing, goToPdfPage]);
+  }, [
+    activeGroupId,
+    activeBook.format,
+    activePage,
+    activeTotalPages,
+    activeZoom,
+    capturing,
+    pickerTargetGroupId,
+    settings.fontSize,
+    onUpdateSettings,
+  ]);
 
-  const scheduleBookUpdate = useCallback(
-    (patch: Partial<BookRecord>) => {
-      pendingPatchRef.current = { ...(pendingPatchRef.current ?? {}), ...patch };
-      if (saveProgressTimerRef.current) {
-        window.clearTimeout(saveProgressTimerRef.current);
+  const handleSnapshotChange = useCallback((snap: PaneSnapshot) => {
+    setPaneSnapshots((prev) => ({ ...prev, [snap.groupId]: snap }));
+  }, []);
+
+  // Tab & split-group operations
+  const openBookInGroup = (groupId: string, targetBookId: string, page?: number) => {
+    ensureBookDataLoaded(targetBookId);
+    const newTabId = uid();
+    setGroups((prev) =>
+      prev.map((g) => {
+        if (g.id !== groupId) return g;
+        return {
+          ...g,
+          tabs: [...g.tabs, { tabId: newTabId, bookId: targetBookId, initialPage: page }],
+          activeTabId: newTabId,
+        };
+      })
+    );
+    setActiveGroupId(groupId);
+  };
+
+  const duplicateToSplit = (bookId: string, page?: number, side: 'left' | 'right' = 'right') => {
+    if (groupsRef.current.length >= MAX_GROUPS) {
+      onToast(`最多同时开启 ${MAX_GROUPS} 个分屏`, 'info');
+      return;
+    }
+    ensureBookDataLoaded(bookId);
+    const newGroupId = uid();
+    const newTabId = uid();
+    const newGroup: EditorGroup = {
+      id: newGroupId,
+      tabs: [{ tabId: newTabId, bookId, initialPage: page }],
+      activeTabId: newTabId,
+      flexWeight: 1,
+    };
+    setGroups((prev) => {
+      const idx = prev.findIndex((g) => g.id === activeGroupId);
+      const insertAt = side === 'left' ? Math.max(0, idx) : idx + 1;
+      const next = [...prev];
+      next.splice(insertAt, 0, newGroup);
+      return next;
+    });
+    setActiveGroupId(newGroupId);
+    onToast('已开启对照分屏，可在新窗口独立翻页参考', 'success');
+  };
+
+  const handleCloseTab = (groupId: string, tabId: string) => {
+    setSelection(null);
+    const currentGroups = groupsRef.current;
+    const g = currentGroups.find((item) => item.id === groupId);
+    if (!g) return;
+
+    const remainingTabs = g.tabs.filter((t) => t.tabId !== tabId);
+    if (remainingTabs.length > 0) {
+      setGroups((prev) =>
+        prev.map((item) =>
+          item.id !== groupId
+            ? item
+            : {
+                ...item,
+                tabs: remainingTabs,
+                activeTabId:
+                  item.activeTabId === tabId ? remainingTabs[remainingTabs.length - 1].tabId : item.activeTabId,
+              }
+        )
+      );
+      return;
+    }
+
+    // Closing the last tab of this group
+    const remainingGroups = currentGroups.filter((item) => item.id !== groupId);
+    if (remainingGroups.length === 0) {
+      handleBack();
+      return;
+    }
+    setGroups(remainingGroups);
+    if (activeGroupId === groupId) {
+      setActiveGroupId(remainingGroups[0].id);
+    }
+  };
+
+  const handleDropTabOnGroup = (
+    zone: 'tabbar' | 'left' | 'right',
+    targetGroupId: string
+  ) => {
+    if (!draggingTab) return;
+    const { fromGroupId, tabId, bookId } = draggingTab;
+    setDraggingTab(null);
+
+    if (zone === 'tabbar') {
+      if (fromGroupId === targetGroupId) return;
+      setGroups((prev) => {
+        const next: EditorGroup[] = [];
+        let movedTab = null as { tabId: string; bookId: string } | null;
+        for (const g of prev) {
+          if (g.id === fromGroupId) {
+            const found = g.tabs.find((t) => t.tabId === tabId);
+            if (found) movedTab = found;
+            const rem = g.tabs.filter((t) => t.tabId !== tabId);
+            if (rem.length > 0) {
+              next.push({
+                ...g,
+                tabs: rem,
+                activeTabId: g.activeTabId === tabId ? rem[0].tabId : g.activeTabId,
+              });
+            }
+          } else {
+            next.push(g);
+          }
+        }
+        if (!movedTab) return prev;
+        return next.map((g) =>
+          g.id === targetGroupId
+            ? { ...g, tabs: [...g.tabs, movedTab!], activeTabId: movedTab!.tabId }
+            : g
+        );
+      });
+      setActiveGroupId(targetGroupId);
+      return;
+    }
+
+    // Split left or right!
+    if (groupsRef.current.length >= MAX_GROUPS) {
+      onToast(`最多同时开启 ${MAX_GROUPS} 个分屏`, 'info');
+      return;
+    }
+
+    const fromGroup = groupsRef.current.find((g) => g.id === fromGroupId);
+    const shouldDuplicate = fromGroup && fromGroup.id === targetGroupId && fromGroup.tabs.length === 1;
+    const sourceSnap = paneSnapshots[fromGroupId];
+    const newGroupId = uid();
+
+    if (shouldDuplicate) {
+      const clonedTabId = uid();
+      const newGroup: EditorGroup = {
+        id: newGroupId,
+        tabs: [
+          {
+            tabId: clonedTabId,
+            bookId,
+            initialPage: sourceSnap?.pdfPage,
+          },
+        ],
+        activeTabId: clonedTabId,
+        flexWeight: 1,
+      };
+      setGroups((prev) => {
+        const idx = prev.findIndex((g) => g.id === targetGroupId);
+        const next = [...prev];
+        next.splice(zone === 'left' ? idx : idx + 1, 0, newGroup);
+        return next;
+      });
+      setActiveGroupId(newGroupId);
+      onToast('已创建分屏副本，两侧可独立滚动对比', 'success');
+      return;
+    }
+
+    // Move dragged tab into new split group
+    setGroups((prev) => {
+      const moved = { tabId, bookId, initialPage: sourceSnap?.pdfPage };
+      const cleaned: EditorGroup[] = [];
+      for (const g of prev) {
+        if (g.id === fromGroupId) {
+          const rem = g.tabs.filter((t) => t.tabId !== tabId);
+          if (rem.length > 0) {
+            cleaned.push({
+              ...g,
+              tabs: rem,
+              activeTabId: g.activeTabId === tabId ? rem[0].tabId : g.activeTabId,
+            });
+          }
+        } else {
+          cleaned.push(g);
+        }
       }
-      saveProgressTimerRef.current = window.setTimeout(() => {
-        saveProgressTimerRef.current = null;
-        const toSave = pendingPatchRef.current;
-        pendingPatchRef.current = null;
-        if (!toSave) return;
-        window.folioAPI
-          .updateBook(book.id, { ...toSave, lastOpenedAt: new Date().toISOString() })
-          .then((updated) => {
-            if (updated && mountedRef.current) onBookUpdated(updated);
-          })
-          .catch(() => {});
-      }, 300);
-    },
-    [book.id, onBookUpdated]
-  );
+      const targetIdx = cleaned.findIndex((g) => g.id === targetGroupId);
+      const insertAt = targetIdx >= 0 ? (zone === 'left' ? targetIdx : targetIdx + 1) : cleaned.length;
+      const newGroup: EditorGroup = {
+        id: newGroupId,
+        tabs: [moved],
+        activeTabId: moved.tabId,
+        flexWeight: 1,
+      };
+      cleaned.splice(insertAt, 0, newGroup);
+      return cleaned;
+    });
+    setActiveGroupId(newGroupId);
+  };
 
-  const handleBack = useCallback(() => {
-    if (saveProgressTimerRef.current) {
-      window.clearTimeout(saveProgressTimerRef.current);
-      saveProgressTimerRef.current = null;
-    }
-    if (pendingPatchRef.current) {
-      const toSave = pendingPatchRef.current;
-      pendingPatchRef.current = null;
-      window.folioAPI
-        .updateBook(book.id, { ...toSave, lastOpenedAt: new Date().toISOString() })
-        .catch(() => {});
-    }
-    onBack();
-  }, [book.id, onBack]);
-
-  // Sync PDF page changes
-  useEffect(() => {
-    setPdfPageInput(String(pdfPage));
-    if (book.format === 'pdf' && pdfTotalPages > 0) {
-      const progress = Math.round((pdfPage / pdfTotalPages) * 100);
-      scheduleBookUpdate({ currentPage: pdfPage, totalPages: pdfTotalPages, progress });
-    }
-  }, [pdfPage, pdfTotalPages, book.format, scheduleBookUpdate]);
-
+  // Annotations CRUD synced across split panes
   const createAnnotation = async (
+    targetBookId: string,
     sel: SelectionPayload,
     style: AnnotationStyle,
     color: HighlightColor,
@@ -379,7 +689,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     const now = new Date().toISOString();
     const ann: Annotation = {
       id: uid(),
-      bookId: book.id,
+      bookId: targetBookId,
       text: sel.text,
       note,
       style,
@@ -391,7 +701,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       updatedAt: now,
     };
     const next = await window.folioAPI.upsertAnnotation(ann);
-    setAnnotations(next);
+    setAnnotationsByBook((prev) => {
+      const m = new Map(prev);
+      m.set(targetBookId, next);
+      return m;
+    });
     setSelection(null);
     window.getSelection()?.removeAllRanges();
     onToast(style === 'highlight' ? '已添加高亮' : '已添加下划线', 'success');
@@ -400,25 +714,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const handleUpdateAnnotation = async (ann: Annotation) => {
     const next = await window.folioAPI.upsertAnnotation(ann);
-    setAnnotations(next);
+    setAnnotationsByBook((prev) => {
+      const m = new Map(prev);
+      m.set(ann.bookId, next);
+      return m;
+    });
   };
 
   const handleDeleteAnnotation = async (annId: string) => {
-    const next = await window.folioAPI.deleteAnnotation(book.id, annId);
-    setAnnotations(next);
+    const next = await window.folioAPI.deleteAnnotation(activeBook.id, annId);
+    setAnnotationsByBook((prev) => {
+      const m = new Map(prev);
+      m.set(activeBook.id, next);
+      return m;
+    });
     onToast('已删除批注');
-  };
-
-  const handleJumpToAnnotation = (ann: Annotation) => {
-    setFocusedAnnotationId(ann.id);
-    if (book.format === 'pdf' && ann.location.page) {
-      goToPdfPage(ann.location.page);
-    } else if (book.format === 'epub' && ann.location.cfi) {
-      epubRef.current?.goTo(ann.location.cfi);
-    } else if (book.format === 'txt' || book.format === 'md') {
-      setJumpTextAnnId(ann.id);
-      setTimeout(() => setJumpTextAnnId(null), 500);
-    }
   };
 
   const handleCaptureRegion = async (rect: {
@@ -428,12 +738,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     height: number;
   }) => {
     setCapturing(false);
-    // Wait one animation frame so overlay mask disappears before capturePage
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     try {
       const dataUrl = await window.folioAPI.captureRegion(rect);
       const locationLabel =
-        book.format === 'pdf' ? `第 ${pdfPage} 页` : undefined;
+        activeBook.format === 'pdf' ? `第 ${activePage} 页` : undefined;
       setPendingImage({ dataUrl, locationLabel });
       setSidebarOpen(true);
       setActiveTab('ai');
@@ -445,6 +754,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const handleSendAi = async (prompt: string, overrideContext?: SelectionPayload | null) => {
     if (isStreaming) return;
+    const targetBookId = activeBook.id;
+    const targetBookTitle = activeBook.title;
     const ctx = overrideContext !== undefined ? overrideContext : pendingAiContext;
     const img = overrideContext !== undefined ? null : pendingImage;
 
@@ -470,7 +781,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     const requestId = uid();
     activeStreamIdRef.current = requestId;
-    streamTargetMsgIdRef.current = assistantMsg.id;
+    streamTargetRef.current = { bookId: targetBookId, msgId: assistantMsg.id };
     setIsStreaming(true);
     setAgentStatus(null);
     setPendingAiContext(null);
@@ -478,9 +789,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
     const intensity = settings.ai.agentIntensity ?? 'medium';
     const historyLimit = intensity === 'low' ? 4 : 10;
+    const existingChats = chatsByBookRef.current.get(targetBookId) ?? [];
 
     const historyForApi = [
-      ...messagesRef.current
+      ...existingChats
         .filter((m) => !m.error && m.content.trim())
         .slice(-historyLimit)
         .map((m) => ({
@@ -494,49 +806,39 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       },
     ];
 
-    setMessages((prev) => {
-      const next = [...prev, userMsg, assistantMsg];
-      window.folioAPI.saveChats(book.id, next).catch(() => {});
-      return next;
+    setChatsByBook((prev) => {
+      const nextList = [...(prev.get(targetBookId) ?? []), userMsg, assistantMsg];
+      window.folioAPI.saveChats(targetBookId, nextList).catch(() => {});
+      const m = new Map(prev);
+      m.set(targetBookId, nextList);
+      return m;
     });
 
+    const pane = paneRefs.current.get(activeGroupId);
     let pageText: string | undefined;
-    const currentPageNum = book.format === 'pdf' ? ctx?.location.page ?? pdfPage : undefined;
-    if (intensity === 'medium' || intensity === 'high') {
-      if (book.format === 'pdf' && pdfRef.current) {
-        setAgentStatus('正在读取当前页正文…');
-        pageText = await pdfRef.current.getPageText(currentPageNum || 1);
-      } else if (book.format === 'epub' && epubRef.current) {
-        pageText = epubRef.current.getCurrentChapterText();
-      } else if ((book.format === 'txt' || book.format === 'md') && textRef.current) {
-        pageText = textRef.current.getCurrentSectionText();
-      }
+    const currentPageNum =
+      activeBook.format === 'pdf' ? ctx?.location.page ?? activePage : undefined;
+
+    if ((intensity === 'medium' || intensity === 'high') && pane) {
+      if (activeBook.format === 'pdf') setAgentStatus('正在读取当前页正文…');
+      pageText = await pane.getCurrentText(currentPageNum);
     }
 
-    if (intensity === 'high' && indexedBookIdRef.current !== book.id) {
-      if (book.format === 'pdf' && pdfRef.current) {
-        setAgentStatus('首次使用高强度 Agent，正在为整本 PDF 建立检索索引…');
-        const entries = await pdfRef.current.buildBookIndex();
+    if (intensity === 'high' && !indexedBooksRef.current.has(targetBookId) && pane) {
+      if (activeBook.format === 'pdf' || activeBook.format === 'epub') {
+        setAgentStatus(`首次使用高强度 Agent，正在为整本 ${activeBook.format.toUpperCase()} 建立检索索引…`);
+        const entries = await pane.buildBookIndex();
         if (entries.length > 0) {
-          await window.folioAPI.setBookIndex(book.id, book.title, entries);
-          indexedBookIdRef.current = book.id;
+          await window.folioAPI.setBookIndex(targetBookId, targetBookTitle, entries);
         }
-      } else if (book.format === 'epub' && epubRef.current) {
-        setAgentStatus('首次使用高强度 Agent，正在为整本 EPUB 建立检索索引…');
-        const entries = await epubRef.current.buildBookIndex();
-        if (entries.length > 0) {
-          await window.folioAPI.setBookIndex(book.id, book.title, entries);
-          indexedBookIdRef.current = book.id;
-        }
-      } else {
-        indexedBookIdRef.current = book.id;
       }
+      indexedBooksRef.current.add(targetBookId);
     }
 
     await window.folioAPI.startAiStream({
       requestId,
-      bookId: book.id,
-      bookTitle: book.title,
+      bookId: targetBookId,
+      bookTitle: targetBookTitle,
       messages: historyForApi,
       selectedText: ctx?.text,
       context: intensity === 'low' ? undefined : ctx?.context,
@@ -548,7 +850,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const handleAskAiFromSelection = () => {
     if (!selection) return;
-    const sel = selection;
+    const sel = selection.payload;
     setSelection(null);
     window.getSelection()?.removeAllRanges();
     setSidebarOpen(true);
@@ -557,44 +859,24 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     handleSendAi('请结合上下文，深入浅出地解释这段文字的核心含义与重点概念。', sel);
   };
 
-  const handleAskAiFromAnnotation = (ann: Annotation) => {
-    const sel: SelectionPayload = {
-      text: ann.text,
-      context: ann.context,
-      location: ann.location,
-      anchorX: 0,
-      anchorY: 0,
-    };
-    setSidebarOpen(true);
-    setActiveTab('ai');
-    setPendingAiContext(sel);
-  };
-
   const handleSaveAiToAnnotation = async (msg: AiChatMessage) => {
     const now = new Date().toISOString();
     const quoteText = msg.quote?.trim();
-
-    // If an annotation with the same quote exists, attach AI explanation to it
     if (quoteText) {
-      const existing = annotations.find((a) => a.text.trim() === quoteText);
+      const existing = activeAnnotations.find((a) => a.text.trim() === quoteText);
       if (existing) {
-        const updated: Annotation = {
-          ...existing,
-          aiExplanation: msg.content,
-          updatedAt: now,
-        };
+        const updated: Annotation = { ...existing, aiExplanation: msg.content, updatedAt: now };
         const next = await window.folioAPI.upsertAnnotation(updated);
-        setAnnotations(next);
+        setAnnotationsByBook((prev) => new Map(prev).set(activeBook.id, next));
         setActiveTab('notes');
         setFocusedAnnotationId(existing.id);
         onToast('AI 解释已保存到对应批注', 'success');
         return;
       }
     }
-
     const ann: Annotation = {
       id: uid(),
-      bookId: book.id,
+      bookId: activeBook.id,
       text: quoteText || 'AI 阅读问答',
       note: '',
       aiExplanation: msg.content,
@@ -605,7 +887,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       updatedAt: now,
     };
     const next = await window.folioAPI.upsertAnnotation(ann);
-    setAnnotations(next);
+    setAnnotationsByBook((prev) => new Map(prev).set(activeBook.id, next));
     setActiveTab('notes');
     setFocusedAnnotationId(ann.id);
     onToast('已保存为批注', 'success');
@@ -614,10 +896,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const handlePushAnnotationToTrilium = async (ann: Annotation) => {
     setSyncingId(ann.id);
     try {
-      const res = await window.folioAPI.pushAnnotationToTrilium(book.id, ann.id);
+      const res = await window.folioAPI.pushAnnotationToTrilium(ann.bookId, ann.id);
       if (res.ok) {
-        const refreshed = await window.folioAPI.listAnnotations(book.id);
-        setAnnotations(refreshed);
+        const refreshed = await window.folioAPI.listAnnotations(ann.bookId);
+        setAnnotationsByBook((prev) => new Map(prev).set(ann.bookId, refreshed));
         onToast(`已同步到 Trilium：${res.title}`, 'success');
       } else {
         onToast(res.error || '同步 Trilium 失败', 'error');
@@ -629,7 +911,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const handlePushAiToTrilium = async (msg: AiChatMessage) => {
     const titleSnippet = (msg.quote || msg.content).replace(/\s+/g, ' ').slice(0, 32);
-    const res = await window.folioAPI.pushQuickNoteToTrilium(book.id, {
+    const res = await window.folioAPI.pushQuickNoteToTrilium(activeBook.id, {
       title: `AI 解释：${titleSnippet}`,
       quote: msg.quote,
       body: msg.content,
@@ -642,19 +924,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   };
 
-  const handleSendSelectionToTrilium = async () => {
-    if (!selection) return;
-    const sel = selection;
-    setSelection(null);
-    window.getSelection()?.removeAllRanges();
-    const ann = await createAnnotation(sel, 'highlight', 'blue', '');
-    await handlePushAnnotationToTrilium(ann);
-  };
-
   const handleExportAllToTrilium = async () => {
     setExportingAll(true);
     try {
-      const res = await window.folioAPI.exportBookNotesToTrilium(book.id);
+      const res = await window.folioAPI.exportBookNotesToTrilium(activeBook.id);
       if (res.ok) {
         onToast(`已汇总导出到 Trilium：${res.title}`, 'success');
       } else {
@@ -665,42 +938,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     }
   };
 
-  const badge = getFormatBadge(book.format);
-  const nextTheme: ReaderTheme =
-    settings.theme === 'paper' ? 'light' : settings.theme === 'light' ? 'dark' : 'paper';
-
-  // Sync TextViewer TOC jumping
-  const handleTocJump = (item: TocItem) => {
-    if (book.format === 'pdf' && item.page) {
-      goToPdfPage(item.page);
-    } else if (book.format === 'epub' && item.href) {
-      epubRef.current?.goTo(item.href);
-    } else if ((book.format === 'txt' || book.format === 'md') && item.href) {
-      const headings = document.querySelectorAll('.text-paper h1, .text-paper h2, .text-paper h3, .text-paper p');
-      for (const el of Array.from(headings)) {
-        if (el.textContent && el.textContent.includes(item.href)) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          break;
-        }
-      }
-    }
-  };
-
   const renderTocItems = (items: TocItem[], depth = 0) =>
     items.map((item) => (
       <React.Fragment key={item.id}>
         <button
           className="toc-item"
           style={{ paddingLeft: 10 + depth * 14 }}
-          onClick={() => handleTocJump(item)}
+          onClick={() => paneRefs.current.get(activeGroupId)?.jumpToTocItem(item)}
         >
-          <span
-            style={{
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {item.label}
           </span>
           {item.page && <span className="toc-page">p.{item.page}</span>}
@@ -708,6 +954,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         {item.children && renderTocItems(item.children, depth + 1)}
       </React.Fragment>
     ));
+
+  const badge = getFormatBadge(activeBook.format);
+  const nextTheme: ReaderTheme =
+    settings.theme === 'paper' ? 'light' : settings.theme === 'light' ? 'dark' : 'paper';
 
   return (
     <div className="reader-root">
@@ -720,19 +970,19 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           <span className="topbar-format-pill" style={{ background: badge.color }}>
             {badge.label}
           </span>
-          <span className="topbar-book-title" title={book.title}>
-            {book.title}
+          <span className="topbar-book-title" title={activeBook.title}>
+            {activeBook.title}
           </span>
         </div>
 
         <div className="topbar-center">
-          {book.format === 'pdf' && (
+          {activeBook.format === 'pdf' && (
             <>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
                 title="上一页（PageUp / ←）"
-                onClick={() => goToPdfPage(pdfPage - 1)}
-                disabled={pdfPage <= 1}
+                onClick={() => paneRefs.current.get(activeGroupId)?.goToPage(activePage - 1)}
+                disabled={activePage <= 1}
               >
                 <ChevronLeft size={15} />
               </button>
@@ -743,34 +993,34 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 onBlur={() => {
                   const n = parseInt(pdfPageInput, 10);
                   if (Number.isFinite(n) && n >= 1) {
-                    goToPdfPage(n);
+                    paneRefs.current.get(activeGroupId)?.goToPage(n);
                   } else {
-                    setPdfPageInput(String(pdfPage));
+                    setPdfPageInput(String(activePage));
                   }
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     const n = parseInt(pdfPageInput, 10);
                     if (Number.isFinite(n) && n >= 1) {
-                      goToPdfPage(n);
+                      paneRefs.current.get(activeGroupId)?.goToPage(n);
                     }
                   }
                 }}
               />
-              <span className="page-total">/ {pdfTotalPages || '-'}</span>
+              <span className="page-total">/ {activeTotalPages || '-'}</span>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
                 title="下一页（PageDown / →）"
-                onClick={() => goToPdfPage(pdfPage + 1)}
-                disabled={pdfTotalPages > 0 && pdfPage >= pdfTotalPages}
+                onClick={() => paneRefs.current.get(activeGroupId)?.goToPage(activePage + 1)}
+                disabled={activeTotalPages > 0 && activePage >= activeTotalPages}
               >
                 <ChevronRight size={15} />
               </button>
-              <span style={{ width: 6 }} />
+              <span style={{ width: 4 }} />
               <button
                 className="btn btn-ghost btn-icon btn-sm"
                 title="缩小（Ctrl+- / Ctrl+滚轮）"
-                onClick={() => setPdfZoom((z) => Math.max(0.5, +(z - 0.15).toFixed(2)))}
+                onClick={() => paneRefs.current.get(activeGroupId)?.setZoom(activeZoom - 0.15)}
               >
                 <ZoomOut size={15} />
               </button>
@@ -778,45 +1028,53 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 className="btn btn-ghost btn-sm"
                 style={{ minWidth: 46, padding: '0 4px', fontSize: 12 }}
                 title="重置缩放（Ctrl+0）"
-                onClick={() => setPdfZoom(1.0)}
+                onClick={() => paneRefs.current.get(activeGroupId)?.setZoom(1.0)}
               >
-                {Math.round(pdfZoom * 100)}%
+                {Math.round(activeZoom * 100)}%
               </button>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
                 title="放大（Ctrl++ / Ctrl+滚轮）"
-                onClick={() => setPdfZoom((z) => Math.min(3.0, +(z + 0.15).toFixed(2)))}
+                onClick={() => paneRefs.current.get(activeGroupId)?.setZoom(activeZoom + 0.15)}
               >
                 <ZoomIn size={15} />
               </button>
-              <span style={{ width: 4 }} />
               <button
-                className={`btn btn-ghost btn-icon btn-sm ${handTool ? 'active' : ''}`}
+                className={`btn btn-ghost btn-icon btn-sm ${activeHandTool ? 'active' : ''}`}
                 title="抓手工具（H 切换，或按住空格键临时拖动）"
-                onClick={() => setHandTool((h) => !h)}
+                onClick={() => paneRefs.current.get(activeGroupId)?.toggleHandTool()}
               >
                 <Hand size={15} />
               </button>
             </>
           )}
 
-          {(book.format === 'epub' || book.format === 'txt' || book.format === 'md') && (
+          {(activeBook.format === 'epub' ||
+            activeBook.format === 'txt' ||
+            activeBook.format === 'md') && (
             <>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
-                title="减小字号"
+                title="减小字号（Ctrl+- / Ctrl+滚轮）"
                 onClick={() =>
                   onUpdateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })
                 }
               >
                 <Minus size={14} />
               </button>
-              <span className="page-total">{settings.fontSize}px</span>
+              <button
+                className="btn btn-ghost btn-sm"
+                style={{ minWidth: 42, padding: '0 4px', fontSize: 12 }}
+                title="重置字号（Ctrl+0）"
+                onClick={() => onUpdateSettings({ fontSize: 16 })}
+              >
+                {settings.fontSize}px
+              </button>
               <button
                 className="btn btn-ghost btn-icon btn-sm"
-                title="增大字号"
+                title="增大字号（Ctrl++ / Ctrl+滚轮）"
                 onClick={() =>
-                  onUpdateSettings({ fontSize: Math.min(26, settings.fontSize + 1) })
+                  onUpdateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })
                 }
               >
                 <Plus size={14} />
@@ -826,6 +1084,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </div>
 
         <div className="topbar-right">
+          {groups.length < MAX_GROUPS && (
+            <button
+              className="btn btn-ghost btn-sm"
+              title="分屏对照阅读（也可以直接把标签页拖到阅读区左右边缘）"
+              onClick={() =>
+                duplicateToSplit(
+                  activeBook.id,
+                  activeBook.format === 'pdf' ? activePage : undefined,
+                  'right'
+                )
+              }
+            >
+              <Columns2 size={14} />
+              分屏
+            </button>
+          )}
           <button
             className={`btn btn-ghost btn-sm ${capturing ? 'active' : ''}`}
             title="框选截图发给 AI（快捷键 Ctrl+Shift+S）"
@@ -868,80 +1142,73 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       </header>
 
       <div className="reader-workspace">
-        <div className="reader-stage">
-          {book.format === 'pdf' && (
-            <PdfViewer
-              ref={pdfRef}
-              book={book}
-              annotations={annotations}
-              initialPage={book.currentPage ?? 1}
-              zoom={pdfZoom}
-              handTool={handTool}
-              onZoomChange={setPdfZoom}
-              onDocumentLoaded={(info) => {
-                setPdfTotalPages(info.totalPages);
-                setToc(info.toc);
-                if (info.author && !book.author) {
-                  scheduleBookUpdate({ author: info.author });
-                }
-              }}
-              onPageChange={setPdfPage}
-              onSelection={setSelection}
-              onClickAnnotation={(ann) => {
-                setSidebarOpen(true);
-                setActiveTab('notes');
-                setFocusedAnnotationId(ann.id);
-              }}
-            />
-          )}
-
-          {book.format === 'epub' && (
-            <EpubViewer
-              ref={epubRef}
-              book={book}
-              annotations={annotations}
-              theme={settings.theme}
-              fontSize={settings.fontSize}
-              onDocumentLoaded={(info) => {
-                setToc(info.toc);
-                if (info.author && !book.author) {
-                  scheduleBookUpdate({ author: info.author });
-                }
-              }}
-              onLocationChange={(cfi, progress) => {
-                scheduleBookUpdate({ currentCfi: cfi, progress });
-              }}
-              onSelection={setSelection}
-              onClickAnnotation={(ann) => {
-                setSidebarOpen(true);
-                setActiveTab('notes');
-                setFocusedAnnotationId(ann.id);
-              }}
-            />
-          )}
-
-          {(book.format === 'txt' || book.format === 'md') && (
-            <TextViewer
-              ref={textRef}
-              book={book}
-              annotations={annotations}
-              fontSize={settings.fontSize}
-              jumpTargetId={jumpTextAnnId}
-              onDocumentLoaded={(info) => setToc(info.toc)}
-              onProgressChange={(ratio) => {
-                scheduleBookUpdate({
-                  scrollRatio: ratio,
-                  progress: Math.round(ratio * 100),
-                });
-              }}
-              onSelection={setSelection}
-              onClickAnnotation={(ann) => {
-                setSidebarOpen(true);
-                setActiveTab('notes');
-                setFocusedAnnotationId(ann.id);
-              }}
-            />
-          )}
+        <div ref={groupsAreaRef} className="editor-groups-container">
+          {groups.map((group, idx) => (
+            <React.Fragment key={group.id}>
+              {idx > 0 && (
+                <div
+                  className={`group-resizer ${resizingGroupIdx === idx - 1 ? 'is-resizing' : ''}`}
+                  title="左右拖动调整分屏宽度"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const totalPx = groupsAreaRef.current?.clientWidth || 800;
+                    groupDragRef.current = {
+                      idx: idx - 1,
+                      startX: e.clientX,
+                      leftW: groups[idx - 1].flexWeight,
+                      rightW: groups[idx].flexWeight,
+                      totalPx,
+                    };
+                    setResizingGroupIdx(idx - 1);
+                  }}
+                />
+              )}
+              <DocumentPane
+                ref={(handle) => {
+                  if (handle) paneRefs.current.set(group.id, handle);
+                  else paneRefs.current.delete(group.id);
+                }}
+                group={group}
+                isActiveGroup={group.id === activeGroupId}
+                canSplit={groups.length < MAX_GROUPS}
+                booksById={booksById}
+                annotationsByBook={annotationsByBook}
+                theme={settings.theme}
+                fontSize={settings.fontSize}
+                defaultPdfZoom={settings.defaultPdfZoom ?? 1.0}
+                onFocusGroup={() => setActiveGroupId(group.id)}
+                onSelectTab={(tabId) => {
+                  setGroups((prev) =>
+                    prev.map((g) => (g.id === group.id ? { ...g, activeTabId: tabId } : g))
+                  );
+                }}
+                onCloseTab={(tabId) => handleCloseTab(group.id, tabId)}
+                onDuplicateSplit={(bId, p) => duplicateToSplit(bId, p, 'right')}
+                onOpenPicker={() => setPickerTargetGroupId(group.id)}
+                onFontSizeChange={(next) => {
+                  onUpdateSettings({ fontSize: next }).catch(() => {});
+                }}
+                onSaveBookProgress={scheduleBookProgress}
+                onSaveDefaultPdfZoom={(z) => {
+                  onUpdateSettings({ defaultPdfZoom: z }).catch(() => {});
+                }}
+                onSelection={(bId, payload) => {
+                  setSelection(payload ? { bookId: bId, payload } : null);
+                }}
+                onClickAnnotation={(bId, ann) => {
+                  const foundGroup = groups.find((g) => g.tabs.some((t) => t.bookId === bId));
+                  if (foundGroup) setActiveGroupId(foundGroup.id);
+                  setSidebarOpen(true);
+                  setActiveTab('notes');
+                  setFocusedAnnotationId(ann.id);
+                }}
+                onSnapshotChange={handleSnapshotChange}
+                onDragStartTab={setDraggingTab}
+                onDragEndTab={() => setDraggingTab(null)}
+                onDropTabOnGroup={handleDropTabOnGroup}
+              />
+            </React.Fragment>
+          ))}
         </div>
 
         {sidebarOpen && (
@@ -958,99 +1225,114 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               className="sidebar"
               style={{ width: sidebarWidth, minWidth: 300, maxWidth: '68vw' }}
             >
-            <div className="sidebar-tabs">
-              <button
-                className={`sidebar-tab ${activeTab === 'ai' ? 'active' : ''}`}
-                onClick={() => setActiveTab('ai')}
-              >
-                <Sparkles size={14} />
-                AI 助手
-              </button>
-              <button
-                className={`sidebar-tab ${activeTab === 'notes' ? 'active' : ''}`}
-                onClick={() => setActiveTab('notes')}
-              >
-                <NotebookPen size={14} />
-                笔记
-                {annotations.length > 0 && (
-                  <span className="sidebar-badge">{annotations.length}</span>
-                )}
-              </button>
-              <button
-                className={`sidebar-tab ${activeTab === 'toc' ? 'active' : ''}`}
-                onClick={() => setActiveTab('toc')}
-              >
-                <List size={14} />
-                目录
-              </button>
-            </div>
-
-            {activeTab === 'ai' && (
-              <AiPanel
-                messages={messages}
-                pendingContext={pendingAiContext}
-                pendingImage={pendingImage}
-                isStreaming={isStreaming}
-                agentStatus={agentStatus}
-                agentIntensity={settings.ai.agentIntensity ?? 'medium'}
-                modelName={settings.ai.model}
-                onClearPendingContext={() => setPendingAiContext(null)}
-                onClearPendingImage={() => setPendingImage(null)}
-                onSend={(prompt) => handleSendAi(prompt)}
-                onAbort={() => {
-                  if (activeStreamIdRef.current) {
-                    window.folioAPI.abortAiStream(activeStreamIdRef.current);
-                  }
-                }}
-                onClearHistory={() => {
-                  setMessages([]);
-                  window.folioAPI.saveChats(book.id, []).catch(() => {});
-                }}
-                onSaveToAnnotation={handleSaveAiToAnnotation}
-                onPushToTrilium={handlePushAiToTrilium}
-                onOpenSettings={onOpenSettings}
-                onStartScreenshot={() => {
-                  setSelection(null);
-                  setCapturing(true);
-                }}
-                onChangeIntensity={(intensity) => {
-                  onUpdateSettings({
-                    ai: { ...settings.ai, agentIntensity: intensity },
-                  }).catch(() => {});
-                }}
-              />
-            )}
-
-            {activeTab === 'notes' && (
-              <NotesPanel
-                annotations={annotations}
-                focusedAnnotationId={focusedAnnotationId}
-                onJump={handleJumpToAnnotation}
-                onUpdate={handleUpdateAnnotation}
-                onDelete={handleDeleteAnnotation}
-                onAskAi={handleAskAiFromAnnotation}
-                onPushSingle={handlePushAnnotationToTrilium}
-                onExportAll={handleExportAllToTrilium}
-                syncingId={syncingId}
-                exportingAll={exportingAll}
-              />
-            )}
-
-            {activeTab === 'toc' && (
-              <div className="sidebar-content">
-                {toc.length === 0 ? (
-                  <div className="empty-hint">这本书没有检测到目录结构</div>
-                ) : (
-                  <div className="toc-list">{renderTocItems(toc)}</div>
-                )}
+              <div className="sidebar-tabs">
+                <button
+                  className={`sidebar-tab ${activeTab === 'ai' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('ai')}
+                >
+                  <Sparkles size={14} />
+                  AI 助手
+                </button>
+                <button
+                  className={`sidebar-tab ${activeTab === 'notes' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('notes')}
+                >
+                  <NotebookPen size={14} />
+                  笔记
+                  {activeAnnotations.length > 0 && (
+                    <span className="sidebar-badge">{activeAnnotations.length}</span>
+                  )}
+                </button>
+                <button
+                  className={`sidebar-tab ${activeTab === 'toc' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('toc')}
+                >
+                  <List size={14} />
+                  目录
+                </button>
               </div>
-            )}
-          </aside>
+
+              {activeTab === 'ai' && (
+                <AiPanel
+                  messages={activeMessages}
+                  pendingContext={pendingAiContext}
+                  pendingImage={pendingImage}
+                  isStreaming={isStreaming}
+                  agentStatus={agentStatus}
+                  agentIntensity={settings.ai.agentIntensity ?? 'medium'}
+                  modelName={settings.ai.model}
+                  onClearPendingContext={() => setPendingAiContext(null)}
+                  onClearPendingImage={() => setPendingImage(null)}
+                  onSend={(prompt) => handleSendAi(prompt)}
+                  onAbort={() => {
+                    if (activeStreamIdRef.current) {
+                      window.folioAPI.abortAiStream(activeStreamIdRef.current);
+                    }
+                  }}
+                  onClearHistory={() => {
+                    setChatsByBook((prev) => new Map(prev).set(activeBook.id, []));
+                    window.folioAPI.saveChats(activeBook.id, []).catch(() => {});
+                  }}
+                  onSaveToAnnotation={handleSaveAiToAnnotation}
+                  onPushToTrilium={handlePushAiToTrilium}
+                  onOpenSettings={onOpenSettings}
+                  onStartScreenshot={() => {
+                    setSelection(null);
+                    setCapturing(true);
+                  }}
+                  onChangeIntensity={(intensity) => {
+                    onUpdateSettings({
+                      ai: { ...settings.ai, agentIntensity: intensity },
+                    }).catch(() => {});
+                  }}
+                />
+              )}
+
+              {activeTab === 'notes' && (
+                <NotesPanel
+                  annotations={activeAnnotations}
+                  focusedAnnotationId={focusedAnnotationId}
+                  onJump={(ann) => {
+                    setFocusedAnnotationId(ann.id);
+                    paneRefs.current.get(activeGroupId)?.jumpToAnnotation(ann);
+                  }}
+                  onUpdate={handleUpdateAnnotation}
+                  onDelete={handleDeleteAnnotation}
+                  onAskAi={(ann) => {
+                    setSidebarOpen(true);
+                    setActiveTab('ai');
+                    setPendingAiContext({
+                      text: ann.text,
+                      context: ann.context,
+                      location: ann.location,
+                      anchorX: 0,
+                      anchorY: 0,
+                    });
+                  }}
+                  onPushSingle={handlePushAnnotationToTrilium}
+                  onExportAll={handleExportAllToTrilium}
+                  syncingId={syncingId}
+                  exportingAll={exportingAll}
+                />
+              )}
+
+              {activeTab === 'toc' && (
+                <div className="sidebar-content">
+                  {activeToc.length === 0 ? (
+                    <div className="empty-hint">这本书没有检测到目录结构</div>
+                  ) : (
+                    <div className="toc-list">{renderTocItems(activeToc)}</div>
+                  )}
+                </div>
+              )}
+            </aside>
           </>
         )}
       </div>
 
-      {resizingSidebar && <div className="resize-drag-shield" />}
+      {(resizingSidebar || resizingGroupIdx !== null) && (
+        <div className="resize-drag-shield" />
+      )}
 
       {capturing && (
         <ScreenshotOverlay
@@ -1061,28 +1343,83 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
       {selection && (
         <SelectionPopover
-          selection={selection}
+          selection={selection.payload}
           onHighlight={(style, color) => {
-            createAnnotation(selection, style, color, '').catch((err) =>
+            createAnnotation(selection.bookId, selection.payload, style, color, '').catch((err) =>
               onToast(err.message, 'error')
             );
           }}
           onAddNote={(color) => {
-            setNoteModal({ selection, color, note: '' });
+            setNoteModal({ bookId: selection.bookId, selection: selection.payload, color, note: '' });
             setSelection(null);
           }}
           onAskAi={handleAskAiFromSelection}
-          onSendTrilium={handleSendSelectionToTrilium}
+          onSendTrilium={async () => {
+            const { bookId: bId, payload } = selection;
+            setSelection(null);
+            window.getSelection()?.removeAllRanges();
+            const ann = await createAnnotation(bId, payload, 'highlight', 'blue', '');
+            await handlePushAnnotationToTrilium(ann);
+          }}
         />
+      )}
+
+      {pickerTargetGroupId && (
+        <div className="modal-backdrop" onClick={() => setPickerTargetGroupId(null)}>
+          <div className="modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>打开书籍到标签页</h3>
+              <button
+                className="btn btn-ghost btn-icon"
+                onClick={() => setPickerTargetGroupId(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ gap: 8 }}>
+              {allBooks.map((b) => {
+                const f = getFormatBadge(b.format);
+                return (
+                  <button
+                    key={b.id}
+                    className="picker-book-row"
+                    onClick={() => {
+                      const gid = pickerTargetGroupId;
+                      setPickerTargetGroupId(null);
+                      openBookInGroup(gid, b.id);
+                    }}
+                  >
+                    <span className="topbar-format-pill" style={{ background: f.color }}>
+                      {f.label}
+                    </span>
+                    <span className="picker-book-title">{b.title}</span>
+                    <span className="picker-book-meta">{Math.round(b.progress)}%</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="modal-footer">
+              <button
+                className="btn"
+                onClick={async () => {
+                  setPickerTargetGroupId(null);
+                  await onImportBooks();
+                }}
+              >
+                <FolderOpen size={14} />
+                导入新书籍
+              </button>
+              <button className="btn" onClick={() => setPickerTargetGroupId(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {noteModal && (
         <div className="modal-backdrop" onClick={() => setNoteModal(null)}>
-          <div
-            className="modal"
-            style={{ maxWidth: 460 }}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3>添加批注</h3>
             </div>
@@ -1112,6 +1449,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   const data = noteModal;
                   setNoteModal(null);
                   await createAnnotation(
+                    data.bookId,
                     data.selection,
                     'highlight',
                     data.color,

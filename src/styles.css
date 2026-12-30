@@ -504,6 +504,188 @@ button {
   overflow: hidden;
 }
 
+/* VS Code-style Editor Groups & Tabs */
+.editor-groups-container {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+.editor-group {
+  min-width: 240px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 2px solid transparent;
+}
+.editor-group.active {
+  border-top-color: var(--accent);
+}
+.group-resizer {
+  width: 6px;
+  cursor: col-resize;
+  flex-shrink: 0;
+  background: var(--border);
+  position: relative;
+  z-index: 12;
+  transition: background 0.14s ease;
+}
+.group-resizer:hover,
+.group-resizer.is-resizing {
+  background: var(--accent);
+}
+.tabs-bar {
+  height: 36px;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  background: var(--bg-surface-2);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  user-select: none;
+}
+.tabs-bar.drop-highlight {
+  background: var(--accent-soft);
+}
+.tabs-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.tabs-scroll::-webkit-scrollbar {
+  height: 3px;
+}
+.editor-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 12px;
+  max-width: 220px;
+  min-width: 96px;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.editor-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.editor-tab.active {
+  background: var(--bg-surface);
+  color: var(--text);
+  font-weight: 600;
+}
+.tab-format-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.tab-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-close-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+.tab-close-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  opacity: 1;
+}
+.tabs-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-left: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.editor-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+.split-drop-preview {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 46%;
+  border: 2px dashed var(--accent);
+  background: rgba(157, 75, 41, 0.14);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  pointer-events: none;
+  z-index: 40;
+}
+.split-drop-preview.left {
+  left: 8px;
+}
+.split-drop-preview.right {
+  right: 8px;
+}
+.picker-book-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-2);
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.picker-book-row:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.picker-book-title {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-book-meta {
+  font-size: 12px;
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+
 /* PDF Viewer */
 .pdf-scroll {
   flex: 1;
