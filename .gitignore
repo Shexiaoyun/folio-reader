@@ -55,6 +55,8 @@ pnpm-debug.log*
 *.bak
 *.swp
 *.tsbuildinfo
+__pycache__/
+*.pyc
 
 # OS & editor files
 .DS_Store
