@@ -80,6 +80,25 @@ def get_cosyvoice():
 
     from cosyvoice.cli.cosyvoice import CosyVoice2
 
+    # pyworld is only used by training-time compute_f0 inside processor.py
+    if "pyworld" not in sys.modules:
+        try:
+            import pyworld  # noqa: F401
+        except ImportError:
+            import types
+
+            sys.modules["pyworld"] = types.ModuleType("pyworld")
+
+    # torchaudio 2.11+ defaults torchaudio.load to torchcodec; bridge cleanly via soundfile
+    import torch
+    import torchaudio
+
+    def _soundfile_torchaudio_load(uri, *args, **kwargs):
+        data, sr = sf.read(uri, dtype="float32", always_2d=True)
+        return torch.from_numpy(data.T.copy()), sr
+
+    torchaudio.load = _soundfile_torchaudio_load
+
     _cosy = CosyVoice2(str(model_dir), load_jit=False, load_trt=False, fp16=False)
     return _cosy
 
@@ -138,20 +157,20 @@ def create_speech(req: SpeechRequest):
 
     try:
         import numpy as np
-        from cosyvoice.utils.file_utils import load_wav
+        import torch
+        import torchaudio
 
         cosy = get_cosyvoice()
-        prompt_speech_16k = load_wav(audio_path, 16000)
         speed = max(0.5, min(2.0, float(req.speed or 1.0)))
 
         chunks = []
         if prompt_text:
             generator = cosy.inference_zero_shot(
-                text, prompt_text, prompt_speech_16k, stream=False, speed=speed
+                text, prompt_text, audio_path, stream=False, speed=speed
             )
         else:
             generator = cosy.inference_cross_lingual(
-                text, prompt_speech_16k, stream=False, speed=speed
+                text, audio_path, stream=False, speed=speed
             )
 
         for out in generator:
