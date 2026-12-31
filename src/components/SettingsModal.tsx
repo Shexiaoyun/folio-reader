@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FolderOpen, Loader2, RotateCcw, X, XCircle } from 'lucide-react';
-import type { AiAgentIntensity, AppSettings, TriliumTestResult } from '../../shared/types';
+import { CheckCircle2, FolderOpen, Loader2, RotateCcw, Volume2, X, XCircle } from 'lucide-react';
+import type { AiAgentIntensity, AppSettings, TriliumTestResult, TtsEngine } from '../../shared/types';
+import { TtsPlaybackQueue } from '../voice/tts-queue';
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -278,6 +279,333 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
               />
             </div>
+          </section>
+
+          {/* Voice Chat Section (STT / TTS / Realtime) */}
+          <section className="form-section">
+            <h4 className="form-section-title">
+              <span>语音交流（STT / TTS / 实时语音）</span>
+              <button
+                className="btn btn-sm"
+                type="button"
+                onClick={() => {
+                  const q = new TtsPlaybackQueue(() => draft.voice, () => {});
+                  q.speakImmediate('你好，我是 Folio Reader 的语音伴读助手，很高兴和你一起读书。', 'preview');
+                }}
+              >
+                <Volume2 size={13} />
+                试听朗读
+              </button>
+            </h4>
+
+            <div className="form-row">
+              <div className="form-field">
+                <label className="form-label">朗读引擎（TTS）</label>
+                <select
+                  className="select"
+                  value={draft.voice.ttsEngine}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, ttsEngine: e.target.value as TtsEngine },
+                    }))
+                  }
+                >
+                  <option value="system">系统离线语音（免费 · 零延迟）</option>
+                  <option value="api">OpenAI 兼容 API（/audio/speech）</option>
+                </select>
+              </div>
+              <div className="form-field">
+                <label className="form-label">语速（{draft.voice.ttsRate.toFixed(2)}x）</label>
+                <input
+                  type="range"
+                  min="0.6"
+                  max="1.8"
+                  step="0.05"
+                  value={draft.voice.ttsRate}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, ttsRate: parseFloat(e.target.value) || 1.0 },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            {draft.voice.ttsEngine === 'api' && (
+              <>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.voice.ttsReuseAiConfig}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        voice: { ...d.voice, ttsReuseAiConfig: e.target.checked },
+                      }))
+                    }
+                  />
+                  TTS 复用上方 AI 接口地址与 API Key
+                </label>
+                {!draft.voice.ttsReuseAiConfig && (
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label className="form-label">TTS Base URL</label>
+                      <input
+                        className="input"
+                        placeholder="https://api.openai.com/v1"
+                        value={draft.voice.ttsBaseUrl}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, ttsBaseUrl: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label className="form-label">TTS API Key</label>
+                      <input
+                        className="input"
+                        type="password"
+                        value={draft.voice.ttsApiKey}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, ttsApiKey: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className="form-row">
+                  <div className="form-field">
+                    <label className="form-label">TTS 模型</label>
+                    <input
+                      className="input"
+                      placeholder="tts-1 / gpt-4o-mini-tts"
+                      value={draft.voice.ttsModel}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          voice: { ...d.voice, ttsModel: e.target.value },
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">音色（Voice）</label>
+                    <input
+                      className="input"
+                      placeholder="alloy / nova / shimmer"
+                      value={draft.voice.ttsVoice}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          voice: { ...d.voice, ttsVoice: e.target.value },
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="form-field" style={{ marginTop: 4 }}>
+              <label className="form-label">语音识别（STT · /audio/transcriptions）</label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={draft.voice.sttReuseAiConfig}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, sttReuseAiConfig: e.target.checked },
+                    }))
+                  }
+                />
+                STT 复用上方 AI 接口地址与 API Key
+              </label>
+            </div>
+
+            {!draft.voice.sttReuseAiConfig && (
+              <div className="form-row">
+                <div className="form-field">
+                  <label className="form-label">STT Base URL</label>
+                  <input
+                    className="input"
+                    placeholder="https://api.openai.com/v1"
+                    value={draft.voice.sttBaseUrl}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        voice: { ...d.voice, sttBaseUrl: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label">STT API Key</label>
+                  <input
+                    className="input"
+                    type="password"
+                    value={draft.voice.sttApiKey}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        voice: { ...d.voice, sttApiKey: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="form-row">
+              <div className="form-field">
+                <label className="form-label">STT 模型</label>
+                <input
+                  className="input"
+                  placeholder="gpt-4o-mini-transcribe / whisper-1"
+                  value={draft.voice.sttModel}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, sttModel: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">识别语言</label>
+                <input
+                  className="input"
+                  placeholder="zh（留空自动检测）"
+                  value={draft.voice.sttLanguage}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, sttLanguage: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={draft.voice.autoSendAfterStt}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, autoSendAfterStt: e.target.checked },
+                    }))
+                  }
+                />
+                语音识别完成后自动发送提问
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={draft.voice.autoSpeakReply}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, autoSpeakReply: e.target.checked },
+                    }))
+                  }
+                />
+                AI 回复时自动流式分句朗读
+              </label>
+            </div>
+
+            <div className="form-field" style={{ marginTop: 4 }}>
+              <label className="form-label">原生实时语音（OpenAI Realtime WebSocket）</label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={draft.voice.realtimeReuseAiConfig}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, realtimeReuseAiConfig: e.target.checked },
+                    }))
+                  }
+                />
+                Realtime 复用上方 AI 接口地址与 API Key
+              </label>
+            </div>
+
+            {!draft.voice.realtimeReuseAiConfig && (
+              <div className="form-row">
+                <div className="form-field">
+                  <label className="form-label">Realtime WS URL</label>
+                  <input
+                    className="input"
+                    placeholder="wss://api.openai.com/v1/realtime"
+                    value={draft.voice.realtimeBaseUrl}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        voice: { ...d.voice, realtimeBaseUrl: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Realtime API Key</label>
+                  <input
+                    className="input"
+                    type="password"
+                    value={draft.voice.realtimeApiKey}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        voice: { ...d.voice, realtimeApiKey: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="form-row">
+              <div className="form-field">
+                <label className="form-label">Realtime 模型</label>
+                <input
+                  className="input"
+                  placeholder="gpt-4o-realtime-preview"
+                  value={draft.voice.realtimeModel}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, realtimeModel: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+              <div className="form-field">
+                <label className="form-label">Realtime 音色</label>
+                <input
+                  className="input"
+                  placeholder="alloy / echo / sage"
+                  value={draft.voice.realtimeVoice}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, realtimeVoice: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+            <span className="form-hint">
+              提示：云端 STT / API TTS / Realtime 均会消耗对应服务商的额外费用；使用「系统离线语音」则完全免费。
+            </span>
           </section>
 
           {/* Trilium Section */}

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron';
 import type {
   AiChatMessage,
   AiStreamRequest,
@@ -8,6 +8,7 @@ import type {
   AppSettings,
   BookIndexEntry,
   BookRecord,
+  RealtimeEventPayload,
   TriliumSettings,
 } from '../shared/types';
 import {
@@ -29,6 +30,18 @@ import {
 } from './storage';
 import { abortAiStream, streamAiExplanation } from './ai-service';
 import { buildTextEntriesFromRaw, setBookIndex } from './book-index';
+import {
+  abortAllTts,
+  abortTtsRequest,
+  synthesizeSpeech,
+  transcribeAudio,
+} from './voice-service';
+import {
+  interruptRealtimeResponse,
+  sendRealtimeAudioChunk,
+  startRealtimeSession,
+  stopRealtimeSession,
+} from './realtime-service';
 import {
   exportBookNotesToTrilium,
   pushAnnotationToTrilium,
@@ -310,6 +323,67 @@ function registerIpcHandlers(): void {
     abortAiStream(requestId);
   });
 
+  ipcMain.handle(
+    'voice:transcribe',
+    async (
+      _event,
+      payload: { audioBytes: Uint8Array; mimeType: string; fileName?: string }
+    ) => {
+      const settings = await getSettings();
+      return transcribeAudio(settings.voice, settings.ai, payload);
+    }
+  );
+
+  ipcMain.handle(
+    'voice:speak',
+    async (_event, payload: { requestId: string; text: string }) => {
+      const settings = await getSettings();
+      return synthesizeSpeech(settings.voice, settings.ai, payload);
+    }
+  );
+
+  ipcMain.handle('voice:stop-speak', (_event, requestId?: string) => {
+    if (requestId) abortTtsRequest(requestId);
+    else abortAllTts();
+  });
+
+  ipcMain.handle(
+    'realtime:start',
+    async (
+      event,
+      context: {
+        bookTitle: string;
+        locationLabel?: string;
+        selectedText?: string;
+        pageText?: string;
+      }
+    ) => {
+      const settings = await getSettings();
+      startRealtimeSession(
+        settings.voice,
+        settings.ai,
+        context,
+        (payload: RealtimeEventPayload) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('realtime:event', payload);
+          }
+        }
+      );
+    }
+  );
+
+  ipcMain.handle('realtime:audio', (_event, pcm16Base64: string) => {
+    sendRealtimeAudioChunk(pcm16Base64);
+  });
+
+  ipcMain.handle('realtime:interrupt', () => {
+    interruptRealtimeResponse();
+  });
+
+  ipcMain.handle('realtime:stop', () => {
+    stopRealtimeSession();
+  });
+
   ipcMain.handle('trilium:test', async (_event, override?: TriliumSettings) => {
     const settings = override ?? (await getSettings()).trilium;
     return testTriliumConnection(settings);
@@ -370,6 +444,19 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(() => {
+  // Allow microphone capture for local renderer voice chat features
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
+    if (permission === 'media') return true;
+    return false;
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    if (permission === 'media') {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
   registerIpcHandlers();
   createWindow();
 
@@ -381,6 +468,8 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  stopRealtimeSession();
+  abortAllTts();
   if (process.platform !== 'darwin') {
     app.quit();
   }

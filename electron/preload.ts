@@ -7,6 +7,7 @@ import type {
   AppSettings,
   BookIndexEntry,
   BookRecord,
+  RealtimeEventPayload,
   TriliumPushResult,
   TriliumSettings,
   TriliumTestResult,
@@ -57,6 +58,26 @@ export interface FolioAPI {
   startAiStream: (req: AiStreamRequest) => Promise<void>;
   abortAiStream: (requestId: string) => Promise<void>;
   onAiChunk: (callback: (event: AiStreamChunkEvent) => void) => () => void;
+  transcribeAudio: (payload: {
+    audioBytes: Uint8Array;
+    mimeType: string;
+    fileName?: string;
+  }) => Promise<{ text: string }>;
+  synthesizeSpeech: (payload: {
+    requestId: string;
+    text: string;
+  }) => Promise<{ bytes: Uint8Array; mimeType: string }>;
+  stopSpeech: (requestId?: string) => Promise<void>;
+  startRealtime: (context: {
+    bookTitle: string;
+    locationLabel?: string;
+    selectedText?: string;
+    pageText?: string;
+  }) => Promise<void>;
+  sendRealtimeAudio: (pcm16Base64: string) => Promise<void>;
+  interruptRealtime: () => Promise<void>;
+  stopRealtime: () => Promise<void>;
+  onRealtimeEvent: (callback: (event: RealtimeEventPayload) => void) => () => void;
   testTrilium: (override?: TriliumSettings) => Promise<TriliumTestResult>;
   pushAnnotationToTrilium: (bookId: string, annotationId: string) => Promise<TriliumPushResult>;
   pushQuickNoteToTrilium: (
@@ -106,6 +127,20 @@ const api: FolioAPI = {
     };
     ipcRenderer.on('ai:chunk', handler);
     return () => ipcRenderer.removeListener('ai:chunk', handler);
+  },
+  transcribeAudio: (payload) => ipcRenderer.invoke('voice:transcribe', payload),
+  synthesizeSpeech: (payload) => ipcRenderer.invoke('voice:speak', payload),
+  stopSpeech: (requestId) => ipcRenderer.invoke('voice:stop-speak', requestId),
+  startRealtime: (context) => ipcRenderer.invoke('realtime:start', context),
+  sendRealtimeAudio: (pcm16Base64) => ipcRenderer.invoke('realtime:audio', pcm16Base64),
+  interruptRealtime: () => ipcRenderer.invoke('realtime:interrupt'),
+  stopRealtime: () => ipcRenderer.invoke('realtime:stop'),
+  onRealtimeEvent: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: RealtimeEventPayload) => {
+      callback(payload);
+    };
+    ipcRenderer.on('realtime:event', handler);
+    return () => ipcRenderer.removeListener('realtime:event', handler);
   },
   testTrilium: (override) => ipcRenderer.invoke('trilium:test', override),
   pushAnnotationToTrilium: (bookId, annotationId) =>

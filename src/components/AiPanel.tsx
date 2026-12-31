@@ -1,11 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioLines,
   BookmarkPlus,
+  Mic,
+  MicOff,
+  Radio,
   Send,
   Settings,
   Sparkles,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { marked } from 'marked';
@@ -29,6 +35,18 @@ interface AiPanelProps {
   onOpenSettings: () => void;
   onStartScreenshot: () => void;
   onChangeIntensity: (intensity: AiAgentIntensity) => void;
+  // Voice controls
+  voiceMode: 'idle' | 'recording' | 'transcribing' | 'continuous' | 'realtime';
+  voiceStatusText: string | null;
+  micLevel: number;
+  speakingMessageId: string | null;
+  transcribedDraft: string | null;
+  onClearTranscribedDraft: () => void;
+  onToggleRecord: () => void;
+  onToggleContinuous: () => void;
+  onToggleRealtime: () => void;
+  onSpeakMessage: (msg: AiChatMessage) => void;
+  onStopSpeaking: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -73,6 +91,17 @@ export const AiPanel: React.FC<AiPanelProps> = ({
   onOpenSettings,
   onStartScreenshot,
   onChangeIntensity,
+  voiceMode,
+  voiceStatusText,
+  micLevel,
+  speakingMessageId,
+  transcribedDraft,
+  onClearTranscribedDraft,
+  onToggleRecord,
+  onToggleContinuous,
+  onToggleRealtime,
+  onSpeakMessage,
+  onStopSpeaking,
 }) => {
   const [input, setInput] = useState('');
   const [composerHeight, setComposerHeight] = useState<number>(() => {
@@ -121,6 +150,13 @@ export const AiPanel: React.FC<AiPanelProps> = ({
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages]);
 
+  useEffect(() => {
+    if (transcribedDraft) {
+      setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcribedDraft}` : transcribedDraft));
+      onClearTranscribedDraft();
+    }
+  }, [transcribedDraft, onClearTranscribedDraft]);
+
   const handleSend = () => {
     const text = input.trim();
     if (!text && !pendingContext && !pendingImage) return;
@@ -166,10 +202,28 @@ export const AiPanel: React.FC<AiPanelProps> = ({
             {INTENSITY_LABEL[agentIntensity] ?? '中强度'}
           </button>
         </span>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+          <button
+            className={`btn btn-ghost btn-icon btn-sm ${
+              voiceMode === 'continuous' ? 'active' : ''
+            }`}
+            title="连续语音陪读（免按键 VAD + 流式分句朗读 + 随时插话）"
+            onClick={onToggleContinuous}
+          >
+            <AudioLines size={14} />
+          </button>
+          <button
+            className={`btn btn-ghost btn-icon btn-sm ${
+              voiceMode === 'realtime' ? 'voice-live-btn' : ''
+            }`}
+            title="实时语音对话（OpenAI Realtime WebSocket API）"
+            onClick={onToggleRealtime}
+          >
+            <Radio size={14} />
+          </button>
           <button
             className="btn btn-ghost btn-icon btn-sm"
-            title="配置 AI 模型"
+            title="配置 AI 与语音模型"
             onClick={onOpenSettings}
           >
             <Settings size={13} />
@@ -256,6 +310,20 @@ export const AiPanel: React.FC<AiPanelProps> = ({
                     <div className="ai-msg-footer">
                       <button
                         className="btn btn-ghost btn-sm"
+                        title={speakingMessageId === msg.id ? '停止朗读' : '朗读这条回复'}
+                        onClick={() =>
+                          speakingMessageId === msg.id ? onStopSpeaking() : onSpeakMessage(msg)
+                        }
+                      >
+                        {speakingMessageId === msg.id ? (
+                          <VolumeX size={13} />
+                        ) : (
+                          <Volume2 size={13} />
+                        )}
+                        {speakingMessageId === msg.id ? '停止' : '朗读'}
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
                         title="保存为本书批注"
                         onClick={() => onSaveToAnnotation(msg)}
                       >
@@ -296,6 +364,30 @@ export const AiPanel: React.FC<AiPanelProps> = ({
       />
 
       <div className="ai-composer">
+        {voiceMode !== 'idle' && (
+          <div className={`voice-status-bar mode-${voiceMode}`}>
+            <span className="voice-status-dot" />
+            <span className="voice-status-text">
+              {voiceStatusText ||
+                (voiceMode === 'recording'
+                  ? '正在录音… 点击麦克风结束'
+                  : voiceMode === 'transcribing'
+                  ? '正在识别语音…'
+                  : voiceMode === 'continuous'
+                  ? '连续陪读监听中… 直接开口提问'
+                  : '实时语音对话中…')}
+            </span>
+            {(voiceMode === 'recording' || voiceMode === 'continuous' || voiceMode === 'realtime') && (
+              <div className="mic-level-track">
+                <div
+                  className="mic-level-fill"
+                  style={{ width: `${Math.min(100, Math.round(micLevel * 500))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         {pendingImage && (
           <div className="ai-image-preview">
             <img src={pendingImage.dataUrl} alt="待发送截图" />
@@ -366,6 +458,21 @@ export const AiPanel: React.FC<AiPanelProps> = ({
               }
             }}
           />
+          <button
+            className={`btn ${
+              voiceMode === 'recording' ? 'btn-danger voice-recording-btn' : ''
+            }`}
+            style={{ height: 54, width: 42, padding: 0, flexShrink: 0 }}
+            title="语音提问（Alt+V 开始 / 结束录音）"
+            disabled={
+              voiceMode === 'transcribing' ||
+              voiceMode === 'continuous' ||
+              voiceMode === 'realtime'
+            }
+            onClick={onToggleRecord}
+          >
+            {voiceMode === 'recording' ? <MicOff size={16} /> : <Mic size={16} />}
+          </button>
           {isStreaming ? (
             <button
               className="btn btn-danger"

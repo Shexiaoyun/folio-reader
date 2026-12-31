@@ -91,8 +91,37 @@ export interface TriliumSettings {
   includeAiExplanation: boolean;
 }
 
+export type TtsEngine = 'system' | 'api';
+
+export interface VoiceSettings {
+  // Stage 1: Speech-to-Text (OpenAI-compatible /audio/transcriptions)
+  sttReuseAiConfig: boolean;
+  sttBaseUrl: string;
+  sttApiKey: string;
+  sttModel: string;
+  sttLanguage: string;
+  // Stage 1 & 2: Text-to-Speech
+  ttsEngine: TtsEngine;
+  ttsReuseAiConfig: boolean;
+  ttsBaseUrl: string;
+  ttsApiKey: string;
+  ttsModel: string;
+  ttsVoice: string;
+  ttsRate: number;
+  // UX toggles
+  autoSendAfterStt: boolean;
+  autoSpeakReply: boolean;
+  // Stage 3: Native Realtime Voice (OpenAI Realtime WebSocket API)
+  realtimeReuseAiConfig: boolean;
+  realtimeBaseUrl: string;
+  realtimeApiKey: string;
+  realtimeModel: string;
+  realtimeVoice: string;
+}
+
 export interface AppSettings {
   ai: AiSettings;
+  voice: VoiceSettings;
   trilium: TriliumSettings;
   theme: ReaderTheme;
   fontSize: number;
@@ -170,6 +199,20 @@ export interface SelectionPayload {
   anchorY: number;
 }
 
+export interface RealtimeEventPayload {
+  type:
+    | 'status'
+    | 'audio_delta'
+    | 'transcript_delta'
+    | 'transcript_done'
+    | 'user_transcript'
+    | 'speech_started'
+    | 'closed'
+    | 'error';
+  data?: string;
+  message?: string;
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   ai: {
     baseUrl: 'https://api.openai.com/v1',
@@ -179,6 +222,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
       '你是一位耐心的深度阅读助手。用户会选中书籍中的某段文字向你提问。请结合上下文和书籍主题，用清晰、准确的中文进行解释，必要时拆解术语、补充背景或给出通俗例子。保持回答结构清晰、重点突出。',
     temperature: 0.4,
     agentIntensity: 'medium',
+  },
+  voice: {
+    sttReuseAiConfig: true,
+    sttBaseUrl: 'https://api.openai.com/v1',
+    sttApiKey: '',
+    sttModel: 'gpt-4o-mini-transcribe',
+    sttLanguage: 'zh',
+    ttsEngine: 'system',
+    ttsReuseAiConfig: true,
+    ttsBaseUrl: 'https://api.openai.com/v1',
+    ttsApiKey: '',
+    ttsModel: 'tts-1',
+    ttsVoice: 'alloy',
+    ttsRate: 1.05,
+    autoSendAfterStt: false,
+    autoSpeakReply: false,
+    realtimeReuseAiConfig: true,
+    realtimeBaseUrl: 'wss://api.openai.com/v1/realtime',
+    realtimeApiKey: '',
+    realtimeModel: 'gpt-4o-realtime-preview',
+    realtimeVoice: 'alloy',
   },
   trilium: {
     enabled: false,

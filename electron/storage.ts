@@ -85,6 +85,7 @@ export async function getSettings(): Promise<AppSettings> {
   cachedDataDir = resolvedDir;
   return {
     ai: { ...DEFAULT_SETTINGS.ai, ...(saved.ai ?? {}) },
+    voice: { ...DEFAULT_SETTINGS.voice, ...(saved.voice ?? {}) },
     trilium: { ...DEFAULT_SETTINGS.trilium, ...(saved.trilium ?? {}) },
     theme: saved.theme ?? DEFAULT_SETTINGS.theme,
     fontSize: saved.fontSize ?? DEFAULT_SETTINGS.fontSize,
@@ -104,6 +105,7 @@ export async function saveSettings(partial: Partial<AppSettings>): Promise<AppSe
       : current.dataDir;
   const merged: AppSettings = {
     ai: { ...current.ai, ...(partial.ai ?? {}) },
+    voice: { ...current.voice, ...(partial.voice ?? {}) },
     trilium: { ...current.trilium, ...(partial.trilium ?? {}) },
     theme: partial.theme ?? current.theme,
     fontSize: partial.fontSize ?? current.fontSize,
