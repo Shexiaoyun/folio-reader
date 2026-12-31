@@ -41,6 +41,17 @@ if REPO_DIR.exists():
 
 app = FastAPI(title="Folio Local CosyVoice2 TTS")
 _cosy = None
+_spk_cache: dict[str, tuple[int, str, str]] = {}
+_synth_lock = None
+
+
+def _get_synth_lock():
+    global _synth_lock
+    if _synth_lock is None:
+        import threading
+
+        _synth_lock = threading.Lock()
+    return _synth_lock
 
 
 def list_reference_voices() -> List[dict]:
@@ -99,8 +110,25 @@ def get_cosyvoice():
 
     torchaudio.load = _soundfile_torchaudio_load
 
-    _cosy = CosyVoice2(str(model_dir), load_jit=False, load_trt=False, fp16=False)
+    use_fp16 = torch.cuda.is_available()
+    _cosy = CosyVoice2(str(model_dir), load_jit=False, load_trt=False, fp16=use_fp16)
     return _cosy
+
+
+def _ensure_cached_speaker(cosy, voice_id: str, audio_path: str, prompt_text: str) -> str:
+    """Cache reference speaker features in memory so repeated sentences skip re-encoding."""
+    import hashlib
+
+    mtime_ns = Path(audio_path).stat().st_mtime_ns
+    prompt_hash = hashlib.md5(prompt_text.encode("utf-8")).hexdigest()[:12]
+    spk_id = f"folio_{voice_id}_{prompt_hash}"
+    cached = _spk_cache.get(voice_id)
+    if cached and cached == (mtime_ns, prompt_hash, spk_id):
+        return spk_id
+
+    cosy.add_zero_shot_spk(prompt_text, audio_path, spk_id)
+    _spk_cache[voice_id] = (mtime_ns, prompt_hash, spk_id)
+    return spk_id
 
 
 class SpeechRequest(BaseModel):
@@ -166,25 +194,25 @@ def create_speech(req: SpeechRequest):
 
     try:
         import numpy as np
-        import torch
-        import torchaudio
 
-        cosy = get_cosyvoice()
-        speed = max(0.5, min(2.0, float(req.speed or 1.0)))
+        with _get_synth_lock():
+            cosy = get_cosyvoice()
+            speed = max(0.5, min(2.0, float(req.speed or 1.0)))
 
-        chunks = []
-        if prompt_text:
-            generator = cosy.inference_zero_shot(
-                text, prompt_text, audio_path, stream=False, speed=speed
-            )
-        else:
-            generator = cosy.inference_cross_lingual(
-                text, audio_path, stream=False, speed=speed
-            )
+            chunks = []
+            if prompt_text:
+                spk_id = _ensure_cached_speaker(cosy, chosen["id"], audio_path, prompt_text)
+                generator = cosy.inference_zero_shot(
+                    text, "", "", zero_shot_spk_id=spk_id, stream=False, speed=speed
+                )
+            else:
+                generator = cosy.inference_cross_lingual(
+                    text, audio_path, stream=False, speed=speed
+                )
 
-        for out in generator:
-            wav_tensor = out["tts_speech"]
-            chunks.append(wav_tensor.squeeze(0).cpu().numpy())
+            for out in generator:
+                wav_tensor = out["tts_speech"]
+                chunks.append(wav_tensor.squeeze(0).cpu().numpy())
 
         if not chunks:
             raise RuntimeError("CosyVoice2 returned empty audio")

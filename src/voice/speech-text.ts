@@ -47,3 +47,80 @@ export function extractCompleteSentences(buffer: string): {
 
   return { sentences, remainder: remaining };
 }
+
+/**
+ * Splits long text into natural, low-latency chunks for TTS synthesis.
+ * Keeps the first chunk short so time-to-first-audio stays fast even on local models like CosyVoice2.
+ */
+export function splitTextForSpeech(raw: string, maxChunkLen = 65): string[] {
+  const cleaned = cleanTextForSpeech(raw);
+  if (!cleaned) return [];
+  if (cleaned.length <= maxChunkLen) return [cleaned];
+
+  const hardLimit = Math.max(24, maxChunkLen);
+  const firstLimit = Math.min(hardLimit, 42);
+
+  // Split by strong sentence punctuation first while keeping punctuation attached
+  const sentenceParts = cleaned
+    .split(/(?<=[。！？；!?;])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const atomic: string[] = [];
+  for (const part of sentenceParts) {
+    if (part.length <= hardLimit) {
+      atomic.push(part);
+      continue;
+    }
+    // Fall back to clause punctuation for very long sentences
+    const clauses = part
+      .split(/(?<=[，、：,:])/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    let buf = '';
+    for (const clause of clauses) {
+      if (clause.length > hardLimit) {
+        if (buf) {
+          atomic.push(buf);
+          buf = '';
+        }
+        for (let i = 0; i < clause.length; i += hardLimit) {
+          atomic.push(clause.slice(i, i + hardLimit));
+        }
+        continue;
+      }
+      if (!buf) {
+        buf = clause;
+      } else if (buf.length + clause.length <= hardLimit) {
+        buf += clause;
+      } else {
+        atomic.push(buf);
+        buf = clause;
+      }
+    }
+    if (buf) atomic.push(buf);
+  }
+
+  // Merge tiny neighboring sentences (except keep first chunk short for fast start)
+  const chunks: string[] = [];
+  let current = '';
+  for (const piece of atomic) {
+    const targetLimit = chunks.length === 0 ? firstLimit : hardLimit;
+    if (!current) {
+      current = piece;
+    } else if (current.length < 14 || current.length + piece.length <= targetLimit) {
+      if (current.length + piece.length <= hardLimit) {
+        current += piece;
+      } else {
+        chunks.push(current);
+        current = piece;
+      }
+    } else {
+      chunks.push(current);
+      current = piece;
+    }
+  }
+  if (current) chunks.push(current);
+
+  return chunks;
+}

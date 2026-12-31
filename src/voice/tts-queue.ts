@@ -1,6 +1,6 @@
 import type { VoiceSettings } from '../../shared/types';
 import { uid } from '../utils';
-import { cleanTextForSpeech } from './speech-text';
+import { splitTextForSpeech } from './speech-text';
 
 export type TtsStateListener = (speakingId: string | null) => void;
 
@@ -10,14 +10,27 @@ export interface TtsQueueOptions {
   onPlaying?: (messageId: string) => void;
 }
 
+interface QueueItem {
+  id: string;
+  text: string;
+  messageId: string;
+}
+
+interface SynthResult {
+  bytes: Uint8Array;
+  mimeType: string;
+}
+
 export class TtsPlaybackQueue {
-  private queue: Array<{ text: string; messageId: string }> = [];
+  private queue: QueueItem[] = [];
   private playing = false;
   private stopped = false;
   private activeMessageId: string | null = null;
   private currentAudio: HTMLAudioElement | null = null;
   private currentAudioUrl: string | null = null;
   private currentReqId: string | null = null;
+  private prefetchReqId: string | null = null;
+  private prefetched = new Map<string, Promise<SynthResult>>();
   private onStateChange: TtsStateListener;
   private getVoiceSettings: () => VoiceSettings;
   private allowSystemFallback: boolean;
@@ -37,12 +50,19 @@ export class TtsPlaybackQueue {
   }
 
   enqueue(rawText: string, messageId: string): void {
-    const cleaned = cleanTextForSpeech(rawText);
-    if (!cleaned) return;
+    const settings = this.getVoiceSettings();
+    const maxLen = settings.ttsEngine === 'api' ? 65 : 220;
+    const chunks = splitTextForSpeech(rawText, maxLen);
+    if (chunks.length === 0) return;
+
     this.stopped = false;
-    this.queue.push({ text: cleaned, messageId });
+    for (const chunk of chunks) {
+      this.queue.push({ id: uid(), text: chunk, messageId });
+    }
     if (!this.playing) {
       this.drain().catch(() => {});
+    } else if (settings.ttsEngine === 'api' && !this.prefetchReqId && this.queue.length > 0) {
+      this.prefetchItem(this.queue[0]);
     }
   }
 
@@ -55,10 +75,15 @@ export class TtsPlaybackQueue {
     this.stopped = true;
     this.queue = [];
     this.playing = false;
+    this.prefetched.clear();
 
     if (this.currentReqId) {
       window.folioAPI.stopSpeech(this.currentReqId).catch(() => {});
       this.currentReqId = null;
+    }
+    if (this.prefetchReqId) {
+      window.folioAPI.stopSpeech(this.prefetchReqId).catch(() => {});
+      this.prefetchReqId = null;
     }
 
     if (this.currentAudio) {
@@ -90,6 +115,20 @@ export class TtsPlaybackQueue {
     }
   }
 
+  private prefetchItem(item: QueueItem): void {
+    if (this.stopped || this.prefetched.has(item.id)) return;
+    const reqId = uid();
+    this.prefetchReqId = reqId;
+    const promise = window.folioAPI
+      .synthesizeSpeech({ requestId: reqId, text: item.text })
+      .finally(() => {
+        if (this.prefetchReqId === reqId) this.prefetchReqId = null;
+      });
+    // Prevent unhandled rejection if stopped before awaiting
+    promise.catch(() => {});
+    this.prefetched.set(item.id, promise);
+  }
+
   private async drain(): Promise<void> {
     this.playing = true;
     while (!this.stopped && this.queue.length > 0) {
@@ -102,27 +141,43 @@ export class TtsPlaybackQueue {
       const settings = this.getVoiceSettings();
       try {
         if (settings.ttsEngine === 'api') {
-          await this.playViaApi(next.text, next.messageId);
+          await this.playViaApi(next);
         } else {
-          await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice, next.messageId);
+          await this.playViaSystem(
+            next.text,
+            settings.ttsRate,
+            settings.ttsSystemVoice,
+            next.messageId
+          );
         }
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         if (!this.stopped) {
           this.onError?.(error);
         }
-        // Fallback gently to system TTS if allowed (never during explicit preview)
-        if (!this.stopped && settings.ttsEngine === 'api' && this.allowSystemFallback) {
-          try {
-            await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice, next.messageId);
-          } catch {
-            // ignore
+        // If explicit no-fallback mode, stop the remaining chunks so we don't spam errors
+        if (!this.stopped && settings.ttsEngine === 'api') {
+          if (this.allowSystemFallback) {
+            try {
+              await this.playViaSystem(
+                next.text,
+                settings.ttsRate,
+                settings.ttsSystemVoice,
+                next.messageId
+              );
+            } catch {
+              // ignore
+            }
+          } else {
+            this.stop();
+            return;
           }
         }
       }
     }
 
     this.playing = false;
+    this.prefetched.clear();
     if (this.activeMessageId !== null) {
       this.activeMessageId = null;
       this.onStateChange(null);
@@ -169,12 +224,27 @@ export class TtsPlaybackQueue {
     });
   }
 
-  private async playViaApi(text: string, messageId: string): Promise<void> {
-    const reqId = uid();
-    this.currentReqId = reqId;
-    const result = await window.folioAPI.synthesizeSpeech({ requestId: reqId, text });
+  private async playViaApi(item: QueueItem): Promise<void> {
+    let result: SynthResult;
+    const cachedPromise = this.prefetched.get(item.id);
+    if (cachedPromise) {
+      this.prefetched.delete(item.id);
+      result = await cachedPromise;
+    } else {
+      const reqId = uid();
+      this.currentReqId = reqId;
+      try {
+        result = await window.folioAPI.synthesizeSpeech({ requestId: reqId, text: item.text });
+      } finally {
+        if (this.currentReqId === reqId) this.currentReqId = null;
+      }
+    }
     if (this.stopped) return;
-    this.currentReqId = null;
+
+    // Lookahead prefetch the next sentence while current audio plays (hides local GPU latency!)
+    if (this.queue.length > 0 && !this.prefetchReqId) {
+      this.prefetchItem(this.queue[0]);
+    }
 
     const safeBytes = new Uint8Array(result.bytes.byteLength);
     safeBytes.set(result.bytes);
@@ -207,7 +277,7 @@ export class TtsPlaybackQueue {
         else reject(err);
       };
       audio.onplaying = () => {
-        if (!this.stopped) this.onPlaying?.(messageId);
+        if (!this.stopped) this.onPlaying?.(item.messageId);
       };
       audio.onended = done;
       audio.onerror = () => fail(new Error('音频解码或播放失败'));

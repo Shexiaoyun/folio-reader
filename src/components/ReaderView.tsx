@@ -17,7 +17,9 @@ import {
   Plus,
   Settings,
   Sparkles,
+  Square,
   Sun,
+  Volume2,
   X,
   ZoomIn,
   ZoomOut,
@@ -385,7 +387,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   useEffect(() => {
     ttsQueueRef.current = new TtsPlaybackQueue(
       () => settingsRef.current.voice,
-      (id) => setSpeakingMessageId(id)
+      (id) => setSpeakingMessageId(id),
+      {
+        allowSystemFallback: false,
+        onError: (err) => onToast(`朗读失败：${err.message}`, 'error'),
+      }
     );
     return () => {
       ttsQueueRef.current?.stop();
@@ -394,7 +400,25 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       realtimeAudioRef.current?.stop();
       window.folioAPI.stopRealtime().catch(() => {});
     };
-  }, []);
+  }, [onToast]);
+
+  const handleToggleReadPage = useCallback(async () => {
+    if (speakingMessageId === 'current-page') {
+      ttsQueueRef.current?.stop();
+      return;
+    }
+    const pane = paneRefs.current.get(activeGroupId);
+    if (!pane) return;
+    const text = (await pane.getCurrentText(activePage))?.trim() ?? '';
+    if (!text) {
+      onToast('当前页没有可朗读的文字（可能是扫描版图片）', 'info');
+      return;
+    }
+    const label =
+      activeBook.format === 'pdf' ? `第 ${activePage} 页` : '当前章节';
+    onToast(`正在朗读${label}（已自动分句并预取下一句）`, 'info');
+    ttsQueueRef.current?.speakImmediate(text, 'current-page');
+  }, [speakingMessageId, activeGroupId, activePage, activeBook.format, onToast]);
 
   // Listen for Stage 3 Realtime WebSocket events
   useEffect(() => {
@@ -1515,6 +1539,22 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               分屏
             </button>
           )}
+          <button
+            className={`btn btn-ghost btn-sm ${speakingMessageId === 'current-page' ? 'active' : ''}`}
+            title={
+              speakingMessageId === 'current-page'
+                ? '停止朗读当前页'
+                : '朗读当前页 / 当前章节正文（自动分句 + 预取下一句）'
+            }
+            onClick={() => handleToggleReadPage().catch(() => {})}
+          >
+            {speakingMessageId === 'current-page' ? (
+              <Square size={13} />
+            ) : (
+              <Volume2 size={14} />
+            )}
+            {speakingMessageId === 'current-page' ? '停止朗读' : '朗读本页'}
+          </button>
           <button
             className={`btn btn-ghost btn-sm ${capturing ? 'active' : ''}`}
             title="框选截图发给 AI（快捷键 Ctrl+Shift+S）"
