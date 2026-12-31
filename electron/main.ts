@@ -43,20 +43,14 @@ import {
   stopRealtimeSession,
 } from './realtime-service';
 import {
-  cancelKokoroInstall,
   fetchKokoroVoices,
   getKokoroStatus,
-  installKokoro,
   startKokoroIfInstalled,
   stopKokoro,
-  type KokoroMirror,
 } from './kokoro-manager';
 import {
   addCosyVoiceReference,
-  cancelLocalServiceInstall,
   getLocalServiceStatus,
-  installCosyVoice2,
-  installFasterWhisper,
   startLocalServiceIfInstalled,
   stopAllLocalServices,
   stopLocalService,
@@ -420,16 +414,6 @@ function registerIpcHandlers(): void {
   ipcMain.handle('kokoro:voices', (_event, baseUrl?: string) =>
     fetchKokoroVoices(baseUrl)
   );
-  ipcMain.handle('kokoro:install', async (event, mirror: KokoroMirror) => {
-    return installKokoro(mirror || 'hf-mirror', (progress) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('kokoro:install-progress', progress);
-      }
-    });
-  });
-  ipcMain.handle('kokoro:cancel-install', () => {
-    cancelKokoroInstall();
-  });
 
   ipcMain.handle('local-voice:status', (_event, id: LocalServiceId) =>
     getLocalServiceStatus(id)
@@ -440,25 +424,6 @@ function registerIpcHandlers(): void {
   ipcMain.handle('local-voice:stop', (_event, id: LocalServiceId) => {
     stopLocalService(id);
     return getLocalServiceStatus(id);
-  });
-  ipcMain.handle(
-    'local-voice:install-stt',
-    async (event, modelSize: string) =>
-      installFasterWhisper(modelSize || 'small', (progress) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send('local-voice:install-progress', progress);
-        }
-      })
-  );
-  ipcMain.handle('local-voice:install-cosyvoice', async (event) =>
-    installCosyVoice2((progress) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('local-voice:install-progress', progress);
-      }
-    })
-  );
-  ipcMain.handle('local-voice:cancel-install', (_event, id: LocalServiceId) => {
-    cancelLocalServiceInstall(id);
   });
   ipcMain.handle(
     'local-voice:add-cosy-ref',

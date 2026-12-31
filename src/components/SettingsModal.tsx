@@ -160,14 +160,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     error?: string;
   } | null>(null);
   const [kokoroBusy, setKokoroBusy] = useState(false);
-  const [kokoroMirror, setKokoroMirror] = useState<'hf-mirror' | 'huggingface'>('hf-mirror');
-  const [installProgress, setInstallProgress] = useState<{
-    stage: string;
-    percent: number;
-    message: string;
-    done: boolean;
-    error?: string;
-  } | null>(null);
   const [sttStatus, setSttStatus] = useState<{
     installed: boolean;
     running: boolean;
@@ -175,12 +167,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     error?: string;
   } | null>(null);
   const [sttBusy, setSttBusy] = useState(false);
-  const [sttInstallProgress, setSttInstallProgress] = useState<{
-    stage: string;
-    percent: number;
-    message: string;
-    done: boolean;
-  } | null>(null);
   const [cosyStatus, setCosyStatus] = useState<{
     installed: boolean;
     running: boolean;
@@ -189,12 +175,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     error?: string;
   } | null>(null);
   const [cosyBusy, setCosyBusy] = useState(false);
-  const [cosyInstallProgress, setCosyInstallProgress] = useState<{
-    stage: string;
-    percent: number;
-    message: string;
-    done: boolean;
-  } | null>(null);
   const [refVoiceName, setRefVoiceName] = useState('');
   const [refVoicePrompt, setRefVoicePrompt] = useState('');
   const [refVoiceMsg, setRefVoiceMsg] = useState<string | null>(null);
@@ -215,14 +195,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     window.folioAPI.getLocalVoiceStatus('stt').then(setSttStatus).catch(() => {});
     window.folioAPI.getLocalVoiceStatus('cosyvoice').then(setCosyStatus).catch(() => {});
 
-    const unsubInstall = window.folioAPI.onKokoroInstallProgress((ev) => {
-      setInstallProgress(ev);
-    });
-    const unsubLocalInstall = window.folioAPI.onLocalVoiceInstallProgress((ev) => {
-      if (ev.id === 'stt') setSttInstallProgress(ev);
-      else setCosyInstallProgress(ev);
-    });
-
     const loadVoices = () => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       const list = window.speechSynthesis
@@ -239,15 +211,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
       return () => {
-        unsubInstall();
-        unsubLocalInstall();
         window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
       };
     }
-    return () => {
-      unsubInstall();
-      unsubLocalInstall();
-    };
   }, []);
 
   const handleFetchAiModels = async () => {
@@ -330,39 +296,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleInstallKokoro = async () => {
-    setKokoroBusy(true);
-    setInstallProgress({
-      stage: 'prepare',
-      percent: 2,
-      message: '正在初始化安装任务…',
-      done: false,
-    });
-    try {
-      const next = await window.folioAPI.installKokoro(kokoroMirror);
-      setKokoroStatus(next);
-      if (next.running) {
-        if (next.voices.length > 0) {
-          setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
-        }
-        setDraft((d) => ({
-          ...d,
-          voice: {
-            ...d.voice,
-            ttsEngine: 'api',
-            ttsReuseAiConfig: false,
-            ttsBaseUrl: next.url,
-            ttsModel: 'kokoro',
-            ttsVoice: next.voices.find((v) => v.id === 'zf_001')?.id ?? next.voices[0]?.id ?? 'zf_001',
-            autoStartKokoro: true,
-          },
-        }));
-      }
-    } finally {
-      setKokoroBusy(false);
-    }
-  };
-
   const handleToggleLocalStt = async () => {
     if (!sttStatus?.installed) return;
     setSttBusy(true);
@@ -371,35 +304,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ? await window.folioAPI.stopLocalVoice('stt')
         : await window.folioAPI.startLocalVoice('stt');
       setSttStatus(next);
-    } finally {
-      setSttBusy(false);
-    }
-  };
-
-  const handleInstallLocalStt = async () => {
-    setSttBusy(true);
-    setSttInstallProgress({
-      stage: 'prepare',
-      percent: 3,
-      message: '正在初始化 Faster-Whisper 安装…',
-      done: false,
-    });
-    try {
-      const modelSize = draft.voice.localSttModel || 'small';
-      const next = await window.folioAPI.installLocalStt(modelSize);
-      setSttStatus(next);
-      if (next.running) {
-        setDraft((d) => ({
-          ...d,
-          voice: {
-            ...d.voice,
-            sttReuseAiConfig: false,
-            sttBaseUrl: next.url,
-            sttModel: modelSize,
-            autoStartLocalStt: true,
-          },
-        }));
-      }
     } finally {
       setSttBusy(false);
     }
@@ -415,35 +319,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCosyStatus(next);
       if (next.voices.length > 0) {
         setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
-      }
-    } finally {
-      setCosyBusy(false);
-    }
-  };
-
-  const handleInstallCosy = async () => {
-    setCosyBusy(true);
-    setCosyInstallProgress({
-      stage: 'prepare',
-      percent: 3,
-      message: '正在初始化 CosyVoice2 安装（需较长时间，可随时取消）…',
-      done: false,
-    });
-    try {
-      const next = await window.folioAPI.installCosyVoice();
-      setCosyStatus(next);
-      if (next.running) {
-        setDraft((d) => ({
-          ...d,
-          voice: {
-            ...d.voice,
-            ttsEngine: 'api',
-            ttsReuseAiConfig: false,
-            ttsBaseUrl: next.url,
-            ttsModel: 'cosyvoice2',
-            autoStartCosyVoice: true,
-          },
-        }));
       }
     } finally {
       setCosyBusy(false);
@@ -777,23 +652,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {draft.voice.ttsEngine === 'api' && (
               <>
-                {/* Local Kokoro managed service card */}
-                <div className="kokoro-status-box">
-                  <div className="kokoro-status-row">
-                    <span>
-                      <span
-                        className={`status-dot ${kokoroStatus?.running ? 'ok' : ''}`}
-                      />
-                      本地 Kokoro 服务：
-                      {!kokoroStatus
-                        ? '检测中…'
-                        : !kokoroStatus.installed
-                        ? '未安装（不会自动拉起）'
-                        : kokoroStatus.running
-                        ? `运行中（${kokoroStatus.voices.length} 个音色）`
-                        : '已安装，未启动'}
-                    </span>
-                    {kokoroStatus?.installed && (
+                {/* Optional local TTS services (connect via HTTP; auto-start only if detected locally) */}
+                {kokoroStatus?.installed && (
+                  <div className="kokoro-status-box">
+                    <div className="kokoro-status-row">
+                      <span>
+                        <span className={`status-dot ${kokoroStatus.running ? 'ok' : ''}`} />
+                        本地 Kokoro：{kokoroStatus.running ? `运行中（${kokoroStatus.voices.length} 个音色）` : '已安装，未启动'}
+                      </span>
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -801,11 +667,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={handleToggleKokoro}
                       >
                         {kokoroBusy && <Loader2 size={12} className="spin" />}
-                        {kokoroStatus.running ? '停止服务' : '启动服务'}
+                        {kokoroStatus.running ? '停止' : '启动'}
                       </button>
-                    )}
-                  </div>
-                  {kokoroStatus?.installed ? (
+                    </div>
                     <label className="checkbox-row" style={{ fontSize: 12 }}>
                       <input
                         type="checkbox"
@@ -817,97 +681,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }))
                         }
                       />
-                      启动 Folio 时自动拉起本地 Kokoro 服务（退出时自动关闭）
+                      启动 Folio 时自动拉起本地 Kokoro 服务
                     </label>
-                  ) : (
-                    kokoroStatus && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          <select
-                            className="select"
-                            style={{ width: 'auto', flex: 1, minWidth: 150, padding: '5px 8px', fontSize: 12 }}
-                            value={kokoroMirror}
-                            disabled={kokoroBusy}
-                            onChange={(e) =>
-                              setKokoroMirror(e.target.value as 'hf-mirror' | 'huggingface')
-                            }
-                          >
-                            <option value="hf-mirror">国内镜像（hf-mirror.com，推荐）</option>
-                            <option value="huggingface">官方源（huggingface.co）</option>
-                          </select>
-                          {kokoroBusy ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              onClick={() => window.folioAPI.cancelKokoroInstall().catch(() => {})}
-                            >
-                              取消下载
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              onClick={handleInstallKokoro}
-                            >
-                              一键下载并配置 Kokoro（约 160 MB）
-                            </button>
-                          )}
-                        </div>
-                        <span className="form-hint">
-                          自动创建独立 Python 环境、下载 `kokoro-v1.1-zh-int8.onnx` 与 103 个内置中文音色，完成后自动配置地址与默认音色。需本机已安装 `uv` 或 Python 3.12。
-                        </span>
-                      </div>
-                    )
-                  )}
-                  {installProgress && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <div className="install-progress-track">
-                        <div
-                          className={`install-progress-fill ${
-                            installProgress.stage === 'error' ? 'error' : ''
-                          }`}
-                          style={{ width: `${Math.max(0, Math.min(100, installProgress.percent))}%` }}
-                        />
-                      </div>
-                      <span
-                        className="form-hint"
-                        style={{
-                          color:
-                            installProgress.stage === 'error'
-                              ? 'var(--danger)'
-                              : installProgress.stage === 'done'
-                              ? 'var(--success)'
-                              : 'var(--text-muted)',
-                        }}
-                      >
-                        {installProgress.message}
+                    {kokoroStatus.error && (
+                      <span className="form-hint" style={{ color: 'var(--danger)' }}>
+                        {kokoroStatus.error}
                       </span>
-                    </div>
-                  )}
-                  {kokoroStatus?.error && (
-                    <span className="form-hint" style={{ color: 'var(--danger)' }}>
-                      {kokoroStatus.error}
-                    </span>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
 
-                {/* Optional Local CosyVoice2 zero-shot voice cloning card */}
-                <div className="kokoro-status-box">
-                  <div className="kokoro-status-row">
-                    <span>
-                      <span
-                        className={`status-dot ${cosyStatus?.running ? 'ok' : ''}`}
-                      />
-                      本地 CosyVoice2（可选 · 声音克隆）：
-                      {!cosyStatus
-                        ? '检测中…'
-                        : !cosyStatus.installed
-                        ? '未安装（可选，不自动拉起）'
-                        : cosyStatus.running
-                        ? `运行中（${cosyStatus.voices.length} 个克隆音色）`
-                        : '已安装，未启动'}
-                    </span>
-                    {cosyStatus?.installed && (
+                {cosyStatus?.installed && (
+                  <div className="kokoro-status-box">
+                    <div className="kokoro-status-row">
+                      <span>
+                        <span className={`status-dot ${cosyStatus.running ? 'ok' : ''}`} />
+                        本地 CosyVoice2：{cosyStatus.running ? `运行中（${cosyStatus.voices.length} 个音色）` : '已安装，未启动'}
+                      </span>
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -915,12 +705,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={handleToggleCosy}
                       >
                         {cosyBusy && <Loader2 size={12} className="spin" />}
-                        {cosyStatus.running ? '停止服务' : '启动服务'}
+                        {cosyStatus.running ? '停止' : '启动'}
                       </button>
-                    )}
-                  </div>
-
-                  {cosyStatus?.installed ? (
+                    </div>
                     <label className="checkbox-row" style={{ fontSize: 12 }}>
                       <input
                         type="checkbox"
@@ -934,96 +721,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       启动 Folio 时自动拉起本地 CosyVoice2 服务
                     </label>
-                  ) : (
-                    cosyStatus && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          {cosyBusy ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              onClick={() => window.folioAPI.cancelLocalVoiceInstall('cosyvoice').catch(() => {})}
-                            >
-                              取消安装
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              onClick={handleInstallCosy}
-                            >
-                              一键安装 CosyVoice2（可选 · 约 4~5 GB）
-                            </button>
-                          )}
-                        </div>
-                        <span className="form-hint">
-                          需 Git + Python 3.10 + NVIDIA GPU（自动安装 CUDA 12.8 PyTorch 适配 RTX 50 系列），完成后可上传 5~15 秒参考音频零样本克隆任意音色。
-                        </span>
-                      </div>
-                    )
-                  )}
-
-                  {cosyInstallProgress && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <div className="install-progress-track">
-                        <div
-                          className={`install-progress-fill ${
-                            cosyInstallProgress.stage === 'error' ? 'error' : ''
-                          }`}
-                          style={{ width: `${Math.max(0, Math.min(100, cosyInstallProgress.percent))}%` }}
-                        />
-                      </div>
-                      <span
-                        className="form-hint"
-                        style={{
-                          color:
-                            cosyInstallProgress.stage === 'error'
-                              ? 'var(--danger)'
-                              : cosyInstallProgress.stage === 'done'
-                              ? 'var(--success)'
-                              : 'var(--text-muted)',
-                        }}
-                      >
-                        {cosyInstallProgress.message}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, paddingTop: 6, borderTop: '1px dashed var(--border)' }}>
+                      <span className="form-label" style={{ fontSize: 11.5 }}>
+                        添加参考音色（5~15 秒干净人声 + 对应文字）
                       </span>
-                    </div>
-                  )}
-
-                  {/* Reference voice uploader for CosyVoice2 */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, paddingTop: 6, borderTop: '1px dashed var(--border)' }}>
-                    <span className="form-label" style={{ fontSize: 11.5 }}>
-                      添加自定义参考音色（供 CosyVoice2 克隆）
-                    </span>
-                    <div className="form-row">
+                      <div className="form-row">
+                        <input
+                          className="input"
+                          style={{ padding: '5px 8px', fontSize: 12 }}
+                          placeholder="音色名称"
+                          value={refVoiceName}
+                          onChange={(e) => setRefVoiceName(e.target.value)}
+                        />
+                        <button type="button" className="btn btn-sm" onClick={handleAddCosyRef}>
+                          选择音频…
+                        </button>
+                      </div>
                       <input
                         className="input"
                         style={{ padding: '5px 8px', fontSize: 12 }}
-                        placeholder="音色名称（如：播客男声 / 我的声音）"
-                        value={refVoiceName}
-                        onChange={(e) => setRefVoiceName(e.target.value)}
+                        placeholder="参考音频对应的准确文字（可选）"
+                        value={refVoicePrompt}
+                        onChange={(e) => setRefVoicePrompt(e.target.value)}
                       />
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={handleAddCosyRef}
-                      >
-                        选择参考音频 (.wav/.mp3)…
-                      </button>
+                      {refVoiceMsg && (
+                        <span className="form-hint" style={{ color: 'var(--success)' }}>
+                          {refVoiceMsg}
+                        </span>
+                      )}
                     </div>
-                    <input
-                      className="input"
-                      style={{ padding: '5px 8px', fontSize: 12 }}
-                      placeholder="填写这段音频里说的准确文字（可选，填写后克隆效果更好）"
-                      value={refVoicePrompt}
-                      onChange={(e) => setRefVoicePrompt(e.target.value)}
-                    />
-                    {refVoiceMsg && (
-                      <span className="form-hint" style={{ color: 'var(--success)' }}>
-                        {refVoiceMsg}
-                      </span>
-                    )}
                   </div>
-                </div>
+                )}
 
                 <div className="preset-row">
                   {TTS_PRESETS.map((p) => (
@@ -1152,21 +880,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="form-field" style={{ marginTop: 4 }}>
               <label className="form-label">语音识别（STT · /audio/transcriptions）</label>
 
-              {/* Optional Local Faster-Whisper card */}
-              <div className="kokoro-status-box">
-                <div className="kokoro-status-row">
-                  <span>
-                    <span className={`status-dot ${sttStatus?.running ? 'ok' : ''}`} />
-                    本地 Faster-Whisper（可选 · 离线）：
-                    {!sttStatus
-                      ? '检测中…'
-                      : !sttStatus.installed
-                      ? '未安装（可选，不自动拉起）'
-                      : sttStatus.running
-                      ? '运行中（127.0.0.1:8000）'
-                      : '已安装，未启动'}
-                  </span>
-                  {sttStatus?.installed && (
+              {sttStatus?.installed && (
+                <div className="kokoro-status-box">
+                  <div className="kokoro-status-row">
+                    <span>
+                      <span className={`status-dot ${sttStatus.running ? 'ok' : ''}`} />
+                      本地 Faster-Whisper：{sttStatus.running ? '运行中（127.0.0.1:8000）' : '已安装，未启动'}
+                    </span>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -1174,12 +894,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={handleToggleLocalStt}
                     >
                       {sttBusy && <Loader2 size={12} className="spin" />}
-                      {sttStatus.running ? '停止服务' : '启动服务'}
+                      {sttStatus.running ? '停止' : '启动'}
                     </button>
-                  )}
-                </div>
-
-                {sttStatus?.installed ? (
+                  </div>
                   <label className="checkbox-row" style={{ fontSize: 12 }}>
                     <input
                       type="checkbox"
@@ -1193,76 +910,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     启动 Folio 时自动拉起本地 Faster-Whisper 服务
                   </label>
-                ) : (
-                  sttStatus && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <select
-                          className="select"
-                          style={{ width: 'auto', flex: 1, minWidth: 160, padding: '5px 8px', fontSize: 12 }}
-                          value={draft.voice.localSttModel || 'small'}
-                          disabled={sttBusy}
-                          onChange={(e) =>
-                            setDraft((d) => ({
-                              ...d,
-                              voice: { ...d.voice, localSttModel: e.target.value },
-                            }))
-                          }
-                        >
-                          <option value="small">small（约 460 MB，均衡推荐）</option>
-                          <option value="large-v3-turbo">large-v3-turbo（约 1.6 GB，中英混杂最准）</option>
-                        </select>
-                        {sttBusy ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            onClick={() => window.folioAPI.cancelLocalVoiceInstall('stt').catch(() => {})}
-                          >
-                            取消安装
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
-                            onClick={handleInstallLocalStt}
-                          >
-                            一键安装 Faster-Whisper（可选）
-                          </button>
-                        )}
-                      </div>
-                      <span className="form-hint">
-                        完全离线免费识别，彻底告别 404；若未安装也不会尝试启动，可继续使用云端 API。
-                      </span>
-                    </div>
-                  )
-                )}
-
-                {sttInstallProgress && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <div className="install-progress-track">
-                      <div
-                        className={`install-progress-fill ${
-                          sttInstallProgress.stage === 'error' ? 'error' : ''
-                        }`}
-                        style={{ width: `${Math.max(0, Math.min(100, sttInstallProgress.percent))}%` }}
-                      />
-                    </div>
-                    <span
-                      className="form-hint"
-                      style={{
-                        color:
-                          sttInstallProgress.stage === 'error'
-                            ? 'var(--danger)'
-                            : sttInstallProgress.stage === 'done'
-                            ? 'var(--success)'
-                            : 'var(--text-muted)',
-                      }}
-                    >
-                      {sttInstallProgress.message}
-                    </span>
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
 
               <div className="preset-row">
                 {STT_PRESETS.map((p) => (
