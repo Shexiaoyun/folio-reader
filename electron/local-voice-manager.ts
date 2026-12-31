@@ -103,13 +103,71 @@ async function fetchVoices(port: number): Promise<Array<{ id: string; name: stri
   }
 }
 
+export interface CosyVoiceRefItem {
+  id: string;
+  audioFile: string;
+  promptText: string;
+}
+
+const AUDIO_EXTS = new Set(['.wav', '.mp3', '.flac', '.m4a']);
+
+function getCosyVoicesDir(): string {
+  const install = resolveInstalled('cosyvoice');
+  const dir = install?.serviceDir ?? path.join(process.cwd(), 'services', 'cosyvoice');
+  return path.join(dir, 'voices');
+}
+
+function sanitizeVoiceId(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .slice(0, 48);
+}
+
+export async function listCosyVoiceRefs(): Promise<CosyVoiceRefItem[]> {
+  const voicesDir = getCosyVoicesDir();
+  if (!fs.existsSync(voicesDir)) return [];
+  const entries = await fsp.readdir(voicesDir, { withFileTypes: true });
+  const seen = new Set<string>();
+  const items: CosyVoiceRefItem[] = [];
+
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isFile()) continue;
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!AUDIO_EXTS.has(ext)) continue;
+    const id = path.basename(entry.name, ext);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const txtPath = path.join(voicesDir, `${id}.txt`);
+    let promptText = '';
+    if (fs.existsSync(txtPath)) {
+      promptText = (await fsp.readFile(txtPath, 'utf-8').catch(() => '')).trim();
+    }
+    items.push({ id, audioFile: entry.name, promptText });
+  }
+  return items;
+}
+
 export async function getLocalServiceStatus(
   id: LocalServiceId
 ): Promise<LocalServiceStatus> {
   const cfg = SERVICE_CONFIG[id];
   const install = resolveInstalled(id);
   const running = await probeHealth(cfg.port);
-  const voices = id === 'cosyvoice' && running ? await fetchVoices(cfg.port) : [];
+  let voices: Array<{ id: string; name: string }> = [];
+  if (id === 'cosyvoice') {
+    if (running) {
+      voices = await fetchVoices(cfg.port);
+    }
+    if (voices.length === 0) {
+      const diskRefs = await listCosyVoiceRefs().catch(() => []);
+      voices = diskRefs.map((r) => ({
+        id: r.id,
+        name: `克隆音色：${r.id}${r.promptText ? '' : ' (缺参考文本)'}`,
+      }));
+    }
+  }
   return {
     id,
     installed: Boolean(install),
@@ -209,15 +267,10 @@ export async function addCosyVoiceReference(payload: {
 
   const srcFile = picked.filePaths[0];
   const ext = path.extname(srcFile).toLowerCase() || '.wav';
-  const safeName = payload.name
-    .trim()
-    .replace(/[\\/:*?"<>|]/g, '_')
-    .slice(0, 48);
+  const safeName = sanitizeVoiceId(payload.name);
   const voiceId = safeName || path.basename(srcFile, ext);
 
-  const install = resolveInstalled('cosyvoice');
-  const dir = install?.serviceDir ?? path.join(process.cwd(), 'services', 'cosyvoice');
-  const voicesDir = path.join(dir, 'voices');
+  const voicesDir = getCosyVoicesDir();
   await fsp.mkdir(voicesDir, { recursive: true });
   await fsp.copyFile(srcFile, path.join(voicesDir, `${voiceId}${ext}`));
   await fsp.writeFile(
@@ -226,4 +279,90 @@ export async function addCosyVoiceReference(payload: {
     'utf-8'
   );
   return { ok: true, voiceId };
+}
+
+export async function updateCosyVoiceReference(payload: {
+  voiceId: string;
+  newName?: string;
+  promptText: string;
+}): Promise<{ ok: boolean; voiceId?: string; error?: string }> {
+  const voicesDir = getCosyVoicesDir();
+  if (!fs.existsSync(voicesDir)) return { ok: false, error: '音色目录不存在' };
+
+  const entries = await fsp.readdir(voicesDir);
+  const audioFile = entries.find((name) => {
+    const ext = path.extname(name).toLowerCase();
+    return AUDIO_EXTS.has(ext) && path.basename(name, ext) === payload.voiceId;
+  });
+  if (!audioFile) return { ok: false, error: `找不到音色「${payload.voiceId}」的音频文件` };
+
+  const ext = path.extname(audioFile);
+  const targetId = sanitizeVoiceId(payload.newName ?? payload.voiceId) || payload.voiceId;
+
+  if (targetId !== payload.voiceId) {
+    const targetAudio = path.join(voicesDir, `${targetId}${ext}`);
+    if (fs.existsSync(targetAudio)) {
+      return { ok: false, error: `音色名称「${targetId}」已存在` };
+    }
+    await fsp.rename(path.join(voicesDir, audioFile), targetAudio);
+    const oldTxt = path.join(voicesDir, `${payload.voiceId}.txt`);
+    if (fs.existsSync(oldTxt)) {
+      await fsp.unlink(oldTxt).catch(() => {});
+    }
+  }
+
+  await fsp.writeFile(
+    path.join(voicesDir, `${targetId}.txt`),
+    payload.promptText.trim(),
+    'utf-8'
+  );
+  return { ok: true, voiceId: targetId };
+}
+
+export async function replaceCosyVoiceAudio(
+  voiceId: string
+): Promise<{ ok: boolean; audioFile?: string; error?: string }> {
+  const win = BrowserWindow.getFocusedWindow();
+  const picked = await dialog.showOpenDialog(win ?? undefined!, {
+    title: `更换参考音频：${voiceId}`,
+    properties: ['openFile'],
+    filters: [{ name: '音频文件', extensions: ['wav', 'mp3', 'flac', 'm4a'] }],
+  });
+  if (picked.canceled || picked.filePaths.length === 0) {
+    return { ok: false };
+  }
+
+  const voicesDir = getCosyVoicesDir();
+  await fsp.mkdir(voicesDir, { recursive: true });
+  const srcFile = picked.filePaths[0];
+  const newExt = path.extname(srcFile).toLowerCase() || '.wav';
+  const newFileName = `${voiceId}${newExt}`;
+
+  const entries = await fsp.readdir(voicesDir);
+  for (const name of entries) {
+    const ext = path.extname(name).toLowerCase();
+    if (AUDIO_EXTS.has(ext) && path.basename(name, ext) === voiceId) {
+      await fsp.unlink(path.join(voicesDir, name)).catch(() => {});
+    }
+  }
+  await fsp.copyFile(srcFile, path.join(voicesDir, newFileName));
+  return { ok: true, audioFile: newFileName };
+}
+
+export async function deleteCosyVoiceReference(
+  voiceId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const voicesDir = getCosyVoicesDir();
+  if (!fs.existsSync(voicesDir)) return { ok: true };
+  const entries = await fsp.readdir(voicesDir);
+  for (const name of entries) {
+    const ext = path.extname(name).toLowerCase();
+    if (
+      (AUDIO_EXTS.has(ext) || ext === '.txt') &&
+      path.basename(name, ext) === voiceId
+    ) {
+      await fsp.unlink(path.join(voicesDir, name)).catch(() => {});
+    }
+  }
+  return { ok: true };
 }

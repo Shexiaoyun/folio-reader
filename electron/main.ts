@@ -50,10 +50,14 @@ import {
 } from './kokoro-manager';
 import {
   addCosyVoiceReference,
+  deleteCosyVoiceReference,
   getLocalServiceStatus,
+  listCosyVoiceRefs,
+  replaceCosyVoiceAudio,
   startLocalServiceIfInstalled,
   stopAllLocalServices,
   stopLocalService,
+  updateCosyVoiceReference,
   type LocalServiceId,
 } from './local-voice-manager';
 import {
@@ -429,6 +433,18 @@ function registerIpcHandlers(): void {
     'local-voice:add-cosy-ref',
     (_event, payload: { name: string; promptText: string }) =>
       addCosyVoiceReference(payload)
+  );
+  ipcMain.handle('local-voice:list-cosy-refs', () => listCosyVoiceRefs());
+  ipcMain.handle(
+    'local-voice:update-cosy-ref',
+    (_event, payload: { voiceId: string; newName?: string; promptText: string }) =>
+      updateCosyVoiceReference(payload)
+  );
+  ipcMain.handle('local-voice:replace-cosy-audio', (_event, voiceId: string) =>
+    replaceCosyVoiceAudio(voiceId)
+  );
+  ipcMain.handle('local-voice:delete-cosy-ref', (_event, voiceId: string) =>
+    deleteCosyVoiceReference(voiceId)
   );
 
   ipcMain.handle('trilium:test', async (_event, override?: TriliumSettings) => {

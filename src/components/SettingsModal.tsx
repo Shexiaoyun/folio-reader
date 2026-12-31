@@ -179,10 +179,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   } | null>(null);
   const [cosyBusy, setCosyBusy] = useState(false);
 
-  const [refVoiceName, setRefVoiceName] = useState('');
-  const [refVoicePrompt, setRefVoicePrompt] = useState('');
-  const [refVoiceMsg, setRefVoiceMsg] = useState<string | null>(null);
+  const [refVoiceName, setRefVoiceName] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('folio.cosyRefDraft') || '{}').name || '';
+    } catch {
+      return '';
+    }
+  });
+  const [refVoicePrompt, setRefVoicePrompt] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('folio.cosyRefDraft') || '{}').promptText || '';
+    } catch {
+      return '';
+    }
+  });
+  const [cosyRefs, setCosyRefs] = useState<
+    Array<{ id: string; audioFile: string; promptText: string }>
+  >([]);
+  const [cosyRefEdits, setCosyRefEdits] = useState<
+    Record<string, { name: string; promptText: string }>
+  >({});
+  const [refVoiceMsg, setRefVoiceMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [systemVoices, setSystemVoices] = useState<Array<{ name: string; lang: string }>>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'folio.cosyRefDraft',
+        JSON.stringify({ name: refVoiceName, promptText: refVoicePrompt })
+      );
+    } catch {
+      // ignore
+    }
+  }, [refVoiceName, refVoicePrompt]);
+
+  const reloadCosyRefs = React.useCallback(async () => {
+    const refs = await window.folioAPI.listCosyVoiceRefs().catch(() => []);
+    setCosyRefs(refs);
+    const nextEdits: Record<string, { name: string; promptText: string }> = {};
+    for (const r of refs) {
+      nextEdits[r.id] = { name: r.id, promptText: r.promptText };
+    }
+    setCosyRefEdits(nextEdits);
+    if (refs.length > 0 && latestDraftRef.current.voice.ttsBaseUrl.includes(':9880')) {
+      setTtsVoices(
+        refs.map((r) => ({
+          value: r.id,
+          label: `克隆音色：${r.id}${r.promptText ? '' : ' (缺参考文本)'}`,
+        }))
+      );
+    }
+  }, []);
 
   const hasAnyLocalService = Boolean(
     kokoroStatus?.installed || sttStatus?.installed || cosyStatus?.installed
@@ -252,6 +299,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }
       })
       .catch(() => {});
+    reloadCosyRefs().catch(() => {});
 
     const loadVoices = () => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -462,7 +510,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (res.ok && res.voiceId) {
       setRefVoiceName('');
       setRefVoicePrompt('');
-      setRefVoiceMsg(`已添加参考音色「${res.voiceId}」，并已将 TTS 切换到本地 CosyVoice2`);
+      try {
+        localStorage.removeItem('folio.cosyRefDraft');
+      } catch {
+        // ignore
+      }
+      setRefVoiceMsg({
+        ok: true,
+        text: `已保存参考音色「${res.voiceId}」，并已将 TTS 切换到本地 CosyVoice2`,
+      });
       setDraft((d) => ({
         ...d,
         voice: {
@@ -474,13 +530,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ttsVoice: res.voiceId!,
         },
       }));
+      await reloadCosyRefs();
       const refreshed = await window.folioAPI.getLocalVoiceStatus('cosyvoice').catch(() => null);
-      if (refreshed) {
-        setCosyStatus(refreshed);
-        if (refreshed.voices.length > 0) {
-          setTtsVoices(refreshed.voices.map((v) => ({ value: v.id, label: v.name })));
-        }
+      if (refreshed) setCosyStatus(refreshed);
+    } else if (res.error) {
+      setRefVoiceMsg({ ok: false, text: res.error });
+    }
+  };
+
+  const handleSaveCosyRef = async (voiceId: string) => {
+    const edit = cosyRefEdits[voiceId];
+    if (!edit) return;
+    setRefVoiceMsg(null);
+    const res = await window.folioAPI.updateCosyVoiceRef({
+      voiceId,
+      newName: edit.name,
+      promptText: edit.promptText,
+    });
+    if (res.ok && res.voiceId) {
+      if (latestDraftRef.current.voice.ttsVoice === voiceId && res.voiceId !== voiceId) {
+        setDraft((d) => ({ ...d, voice: { ...d.voice, ttsVoice: res.voiceId! } }));
       }
+      setRefVoiceMsg({ ok: true, text: `已保存音色「${res.voiceId}」的修改` });
+      await reloadCosyRefs();
+      const refreshed = await window.folioAPI.getLocalVoiceStatus('cosyvoice').catch(() => null);
+      if (refreshed) setCosyStatus(refreshed);
+    } else {
+      setRefVoiceMsg({ ok: false, text: res.error || '保存失败' });
+    }
+  };
+
+  const handleReplaceCosyAudio = async (voiceId: string) => {
+    setRefVoiceMsg(null);
+    const res = await window.folioAPI.replaceCosyVoiceAudio(voiceId);
+    if (res.ok && res.audioFile) {
+      setRefVoiceMsg({ ok: true, text: `已更换「${voiceId}」的参考音频为 ${res.audioFile}` });
+      await reloadCosyRefs();
+    } else if (res.error) {
+      setRefVoiceMsg({ ok: false, text: res.error });
+    }
+  };
+
+  const handleDeleteCosyRef = async (voiceId: string) => {
+    setRefVoiceMsg(null);
+    const res = await window.folioAPI.deleteCosyVoiceRef(voiceId);
+    if (res.ok) {
+      setRefVoiceMsg({ ok: true, text: `已删除参考音色「${voiceId}」` });
+      await reloadCosyRefs();
+      const refreshed = await window.folioAPI.getLocalVoiceStatus('cosyvoice').catch(() => null);
+      if (refreshed) setCosyStatus(refreshed);
+    } else {
+      setRefVoiceMsg({ ok: false, text: res.error || '删除失败' });
     }
   };
 
@@ -1255,7 +1355,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 ttsReuseAiConfig: false,
                                 ttsBaseUrl: cosyStatus.url,
                                 ttsModel: 'cosyvoice2',
-                                ttsVoice: d.voice.ttsVoice || cosyStatus.voices[0]?.id || '',
+                                ttsVoice:
+                                  cosyRefs.some((r) => r.id === d.voice.ttsVoice)
+                                    ? d.voice.ttsVoice
+                                    : cosyRefs[0]?.id || cosyStatus.voices[0]?.id || '',
                               },
                             }));
                             setActiveTab('voice');
@@ -1276,8 +1379,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </h4>
                     <span className="form-hint">
                       {cosyStatus.running
-                        ? `运行中，已加载 ${cosyStatus.voices.length} 个参考音色。`
-                        : '已安装，未启动。'}
+                        ? `运行中，已检测到 ${cosyRefs.length} 个参考音色。`
+                        : `已安装，未启动（本地已保存 ${cosyRefs.length} 个参考音色）。`}
                     </span>
                     <label className="checkbox-row">
                       <input
@@ -1292,6 +1395,127 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       启动 Folio 时自动拉起 CosyVoice2
                     </label>
+
+                    {/* Saved reference voices (always persisted on disk in services/cosyvoice/voices/) */}
+                    {cosyRefs.length > 0 && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          paddingTop: 8,
+                          borderTop: '1px dashed var(--border)',
+                        }}
+                      >
+                        <span className="form-label">已保存的参考音色（修改后点「保存」立即写入本地）</span>
+                        {cosyRefs.map((item) => {
+                          const edit = cosyRefEdits[item.id] ?? {
+                            name: item.id,
+                            promptText: item.promptText,
+                          };
+                          const isCurrent =
+                            draft.voice.ttsEngine === 'api' &&
+                            draft.voice.ttsBaseUrl.includes(':9880') &&
+                            draft.voice.ttsVoice === item.id;
+                          const isDirty =
+                            edit.name.trim() !== item.id ||
+                            edit.promptText.trim() !== item.promptText.trim();
+                          return (
+                            <div key={item.id} className="kokoro-status-box" style={{ gap: 8 }}>
+                              <div className="form-row">
+                                <input
+                                  className="input"
+                                  placeholder="音色名称"
+                                  value={edit.name}
+                                  onChange={(e) =>
+                                    setCosyRefEdits((prev) => ({
+                                      ...prev,
+                                      [item.id]: { ...edit, name: e.target.value },
+                                    }))
+                                  }
+                                />
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span
+                                    className="form-hint"
+                                    style={{
+                                      flex: 1,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                    title={item.audioFile}
+                                  >
+                                    {item.audioFile}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => handleReplaceCosyAudio(item.id)}
+                                  >
+                                    更换音频
+                                  </button>
+                                </div>
+                              </div>
+                              <input
+                                className="input"
+                                placeholder="参考音频对应的准确文字"
+                                value={edit.promptText}
+                                onChange={(e) =>
+                                  setCosyRefEdits((prev) => ({
+                                    ...prev,
+                                    [item.id]: { ...edit, promptText: e.target.value },
+                                  }))
+                                }
+                              />
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                                <span className="form-hint">
+                                  {isCurrent ? '当前正在使用该音色' : ''}
+                                </span>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={!isDirty}
+                                    onClick={() => handleSaveCosyRef(item.id)}
+                                  >
+                                    保存
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => {
+                                      setDraft((d) => ({
+                                        ...d,
+                                        voice: {
+                                          ...d.voice,
+                                          ttsEngine: 'api',
+                                          ttsReuseAiConfig: false,
+                                          ttsBaseUrl: cosyStatus.url,
+                                          ttsModel: 'cosyvoice2',
+                                          ttsVoice: item.id,
+                                        },
+                                      }));
+                                      setRefVoiceMsg({ ok: true, text: `已设为当前 TTS 音色：${item.id}` });
+                                    }}
+                                  >
+                                    {isCurrent ? '当前音色' : '使用'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ color: 'var(--danger)' }}
+                                    onClick={() => handleDeleteCosyRef(item.id)}
+                                  >
+                                    删除
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <div
                       style={{
                         display: 'flex',
@@ -1301,7 +1525,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         borderTop: '1px dashed var(--border)',
                       }}
                     >
-                      <span className="form-label">添加参考音色（5~15 秒干净人声 + 对应文字）</span>
+                      <span className="form-label">新增参考音色（草稿自动暂存；选完音频后永久保存到本地）</span>
                       <div className="form-row">
                         <input
                           className="input"
@@ -1310,7 +1534,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onChange={(e) => setRefVoiceName(e.target.value)}
                         />
                         <button type="button" className="btn btn-sm" onClick={handleAddCosyRef}>
-                          选择音频…
+                          选择音频并保存…
                         </button>
                       </div>
                       <input
@@ -1320,8 +1544,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) => setRefVoicePrompt(e.target.value)}
                       />
                       {refVoiceMsg && (
-                        <span className="form-hint" style={{ color: 'var(--success)' }}>
-                          {refVoiceMsg}
+                        <span
+                          className="form-hint"
+                          style={{ color: refVoiceMsg.ok ? 'var(--success)' : 'var(--danger)' }}
+                        >
+                          {refVoiceMsg.text}
                         </span>
                       )}
                     </div>

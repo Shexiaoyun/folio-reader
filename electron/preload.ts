@@ -144,6 +144,20 @@ export interface FolioAPI {
     name: string;
     promptText: string;
   }) => Promise<{ ok: boolean; voiceId?: string; error?: string }>;
+  listCosyVoiceRefs: () => Promise<
+    Array<{ id: string; audioFile: string; promptText: string }>
+  >;
+  updateCosyVoiceRef: (payload: {
+    voiceId: string;
+    newName?: string;
+    promptText: string;
+  }) => Promise<{ ok: boolean; voiceId?: string; error?: string }>;
+  replaceCosyVoiceAudio: (
+    voiceId: string
+  ) => Promise<{ ok: boolean; audioFile?: string; error?: string }>;
+  deleteCosyVoiceRef: (
+    voiceId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   testTrilium: (override?: TriliumSettings) => Promise<TriliumTestResult>;
   pushAnnotationToTrilium: (bookId: string, annotationId: string) => Promise<TriliumPushResult>;
   pushQuickNoteToTrilium: (
@@ -217,6 +231,11 @@ const api: FolioAPI = {
   startLocalVoice: (id) => ipcRenderer.invoke('local-voice:start', id),
   stopLocalVoice: (id) => ipcRenderer.invoke('local-voice:stop', id),
   addCosyVoiceRef: (payload) => ipcRenderer.invoke('local-voice:add-cosy-ref', payload),
+  listCosyVoiceRefs: () => ipcRenderer.invoke('local-voice:list-cosy-refs'),
+  updateCosyVoiceRef: (payload) => ipcRenderer.invoke('local-voice:update-cosy-ref', payload),
+  replaceCosyVoiceAudio: (voiceId) =>
+    ipcRenderer.invoke('local-voice:replace-cosy-audio', voiceId),
+  deleteCosyVoiceRef: (voiceId) => ipcRenderer.invoke('local-voice:delete-cosy-ref', voiceId),
   testTrilium: (override) => ipcRenderer.invoke('trilium:test', override),
   pushAnnotationToTrilium: (bookId, annotationId) =>
     ipcRenderer.invoke('trilium:push-annotation', bookId, annotationId),
