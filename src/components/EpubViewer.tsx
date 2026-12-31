@@ -20,9 +20,18 @@ export interface EpubVisiblePageInfo {
   scrollRatio?: number;
 }
 
+export interface EpubViewportPageMeta {
+  key: string;
+  label: string;
+  page: number;
+  totalPages: number;
+  chapter: string;
+}
+
 export interface EpubViewerHandle {
   prev: () => void;
   next: () => void;
+  scrollViewportPage: (delta: -1 | 1) => void;
   goTo: (target: string, scrollRatio?: number) => void;
   getCurrentChapterText: () => string;
   getVisiblePageInfo: () => EpubVisiblePageInfo;
@@ -37,6 +46,7 @@ interface EpubViewerProps {
   onFontSizeChange: (nextSize: number) => void;
   onDocumentLoaded: (info: { toc: TocItem[]; title?: string; author?: string }) => void;
   onLocationChange: (cfi: string, progress: number, label?: string) => void;
+  onViewportPageChange?: (meta: EpubViewportPageMeta) => void;
   onSelection: (payload: SelectionPayload | null) => void;
   onClickAnnotation: (annotation: Annotation) => void;
 }
@@ -107,11 +117,15 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       onFontSizeChange,
       onDocumentLoaded,
       onLocationChange,
+      onViewportPageChange,
       onSelection,
       onClickAnnotation,
     },
     ref
   ) => {
+    const onViewportPageChangeRef = useRef(onViewportPageChange);
+    onViewportPageChangeRef.current = onViewportPageChange;
+    const lastViewportSigRef = useRef('');
     const containerRef = useRef<HTMLDivElement | null>(null);
     const bookRef = useRef<Book | null>(null);
     const renditionRef = useRef<Rendition | null>(null);
@@ -346,6 +360,27 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       }
     };
 
+    const emitViewportPage = () => {
+      const cb = onViewportPageChangeRef.current;
+      if (!cb) return;
+      const scroller = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+      if (!scroller) return;
+      const viewTop = scroller.scrollTop;
+      const viewH = Math.max(200, scroller.clientHeight);
+      const step = Math.max(200, viewH * 0.88);
+      const page = Math.max(1, Math.floor(viewTop / step) + 1);
+      const totalPages = Math.max(1, Math.ceil(scroller.scrollHeight / step));
+      const chName = currentChapterRef.current || 'EPUB';
+      const hrefPart = (currentHrefRef.current || 'chapter').split('#')[0];
+      const safeHref = hrefPart.split('/').pop() || hrefPart;
+      const key = `e:${safeHref}:p${page}`;
+      const label = `${chName} · 第 ${page}/${totalPages} 页`;
+      const sig = `${key}|${totalPages}|${chName}`;
+      if (sig === lastViewportSigRef.current) return;
+      lastViewportSigRef.current = sig;
+      cb({ key, label, page, totalPages, chapter: chName });
+    };
+
     useImperativeHandle(ref, () => ({
       prev: () => {
         onSelection(null);
@@ -354,6 +389,23 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       next: () => {
         onSelection(null);
         renditionRef.current?.next();
+      },
+      scrollViewportPage: (delta: -1 | 1) => {
+        onSelection(null);
+        const scroller = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+        if (!scroller) {
+          if (delta < 0) renditionRef.current?.prev();
+          else renditionRef.current?.next();
+          return;
+        }
+        const step = Math.max(200, scroller.clientHeight * 0.88);
+        if (delta < 0 && scroller.scrollTop <= 4) {
+          renditionRef.current?.prev();
+        } else if (delta > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8) {
+          renditionRef.current?.next();
+        } else {
+          scroller.scrollBy({ top: delta * step, behavior: 'smooth' });
+        }
       },
       goTo: (target: string, scrollRatio?: number) => {
         resolveAndDisplay(target, scrollRatio).catch(() => {});
@@ -481,6 +533,28 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
               pct = Math.round(epub.locations.percentageFromCfi(cfi) * 100);
             }
             onLocationChange(cfi, pct, currentChapterRef.current || undefined);
+            requestAnimationFrame(() => setTimeout(emitViewportPage, 80));
+          });
+
+          // Track viewport page number continuously while scrolling in scrolled-doc mode
+          rendition.on('rendered', () => {
+            const scroller = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+            if (scroller && !scroller.dataset.folioScrollBound) {
+              scroller.dataset.folioScrollBound = '1';
+              let rafId = 0;
+              scroller.addEventListener(
+                'scroll',
+                () => {
+                  if (rafId) return;
+                  rafId = requestAnimationFrame(() => {
+                    rafId = 0;
+                    emitViewportPage();
+                  });
+                },
+                { passive: true }
+              );
+            }
+            requestAnimationFrame(() => setTimeout(emitViewportPage, 120));
           });
 
           // Handle selection inside EPUB iframe

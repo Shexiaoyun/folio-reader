@@ -42,10 +42,16 @@ export interface PaneSnapshot {
   pdfZoom: number;
   handTool: boolean;
   toc: TocItem[];
+  epubPage?: number;
+  epubTotalPages?: number;
+  epubChapter?: string;
+  epubPageKey?: string;
+  epubPageLabel?: string;
 }
 
 export interface DocumentPaneHandle {
   goToPage: (page: number) => void;
+  scrollEpubPage: (delta: -1 | 1) => void;
   setZoom: (zoom: number) => void;
   toggleHandTool: () => void;
   prevChapter: () => void;
@@ -120,7 +126,21 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
     // Independent per-tab UI state so the same book can show different pages side by side!
     const [tabStates, setTabStates] = useState<
-      Record<string, { page: number; totalPages: number; zoom: number; handTool: boolean; toc: TocItem[] }>
+      Record<
+        string,
+        {
+          page: number;
+          totalPages: number;
+          zoom: number;
+          handTool: boolean;
+          toc: TocItem[];
+          epubPage?: number;
+          epubTotalPages?: number;
+          epubChapter?: string;
+          epubPageKey?: string;
+          epubPageLabel?: string;
+        }
+      >
     >({});
     const [jumpTextAnnId, setJumpTextAnnId] = useState<string | null>(null);
     const [dropZone, setDropZone] = useState<'none' | 'left' | 'right' | 'tabbar'>('none');
@@ -150,7 +170,20 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     const currentState = getOrInitTabState(activeTab, activeBook);
 
     const patchActiveTabState = useCallback(
-      (patch: Partial<{ page: number; totalPages: number; zoom: number; handTool: boolean; toc: TocItem[] }>) => {
+      (
+        patch: Partial<{
+          page: number;
+          totalPages: number;
+          zoom: number;
+          handTool: boolean;
+          toc: TocItem[];
+          epubPage?: number;
+          epubTotalPages?: number;
+          epubChapter?: string;
+          epubPageKey?: string;
+          epubPageLabel?: string;
+        }>
+      ) => {
         if (!activeTab || !activeBook) return;
         setTabStates((prev) => {
           const base = prev[activeTab.tabId] ?? {
@@ -177,6 +210,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         pdfZoom: currentState.zoom,
         handTool: currentState.handTool,
         toc: currentState.toc,
+        epubPage: currentState.epubPage,
+        epubTotalPages: currentState.epubTotalPages,
+        epubChapter: currentState.epubChapter,
+        epubPageKey: currentState.epubPageKey,
+        epubPageLabel: currentState.epubPageLabel,
       });
     }, [
       group.id,
@@ -186,6 +224,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       currentState.zoom,
       currentState.handTool,
       currentState.toc,
+      currentState.epubPage,
+      currentState.epubTotalPages,
+      currentState.epubChapter,
+      currentState.epubPageKey,
+      currentState.epubPageLabel,
       onSnapshotChange,
     ]);
 
@@ -265,6 +308,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       ref,
       () => ({
         goToPage,
+        scrollEpubPage: (delta: -1 | 1) => epubRef.current?.scrollViewportPage(delta),
         setZoom,
         toggleHandTool,
         prevChapter: () => epubRef.current?.prev(),
@@ -355,6 +399,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 pdfZoom: currentState.zoom,
                 handTool: currentState.handTool,
                 toc: currentState.toc,
+                epubPage: currentState.epubPage,
+                epubTotalPages: currentState.epubTotalPages,
+                epubChapter: currentState.epubChapter,
+                epubPageKey: currentState.epubPageKey,
+                epubPageLabel: currentState.epubPageLabel,
               }
             : null,
       }),
@@ -558,6 +607,15 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               }}
               onLocationChange={(cfi, progress) => {
                 onSaveBookProgress(activeBook.id, { currentCfi: cfi, progress });
+              }}
+              onViewportPageChange={(meta) => {
+                patchActiveTabState({
+                  epubPage: meta.page,
+                  epubTotalPages: meta.totalPages,
+                  epubChapter: meta.chapter,
+                  epubPageKey: meta.key,
+                  epubPageLabel: meta.label,
+                });
               }}
               onSelection={(payload) => onSelection(activeBook.id, payload)}
               onClickAnnotation={(ann) => onClickAnnotation(activeBook.id, ann)}

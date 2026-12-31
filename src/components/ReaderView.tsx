@@ -113,6 +113,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     () => new Map()
   );
   const [translatingPageKey, setTranslatingPageKey] = useState<string | null>(null);
+  const [topTranslationCardId, setTopTranslationCardId] = useState<string | null>(null);
   const [selectedEpubPage, setSelectedEpubPage] = useState<{
     bookId: string;
     key: string;
@@ -214,15 +215,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const currentPageKey =
     activeBook.format === 'pdf'
       ? `p:${activePage}`
-      : selectedEpubPage?.bookId === activeBook.id
-      ? selectedEpubPage.key
-      : `e:current`;
+      : activeSnapshot?.epubPageKey ||
+        (selectedEpubPage?.bookId === activeBook.id ? selectedEpubPage.key : 'e:current');
   const currentPageLabel =
     activeBook.format === 'pdf'
       ? `第 ${activePage} 页`
-      : selectedEpubPage?.bookId === activeBook.id
-      ? selectedEpubPage.label
-      : '当前页';
+      : activeSnapshot?.epubPageLabel ||
+        (selectedEpubPage?.bookId === activeBook.id ? selectedEpubPage.label : '当前页');
   const activePageTranslation: PageTranslation | null =
     activeTranslations.pages[currentPageKey] ?? null;
   const cachedPageTranslations = useMemo(() => {
@@ -584,8 +583,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setSelection(null);
       window.getSelection()?.removeAllRanges();
       const id = uid();
+      const areaRect = groupsAreaRef.current?.getBoundingClientRect();
+      const areaW = areaRect?.width ?? Math.max(400, window.innerWidth - 420);
+      const areaH = areaRect?.height ?? Math.max(400, window.innerHeight - 100);
       const preferredSide: 'left' | 'right' =
-        payload.anchorX > window.innerWidth * 0.58 ? 'left' : 'right';
+        payload.anchorX - (areaRect?.left ?? 0) > areaW * 0.56 ? 'left' : 'right';
+      const existingCount = (translationsByBook.get(bookId)?.selections ?? []).length;
+      const offsetStep = (existingCount % 5) * 22;
+      const initX =
+        preferredSide === 'right'
+          ? Math.max(12, Math.min(areaW - 292, areaW - 296 - offsetStep * 0.5))
+          : Math.max(12, 16 + offsetStep * 0.5);
+      const relAnchorY = payload.anchorY - (areaRect?.top ?? 48);
+      const initY = Math.max(48, Math.min(areaH - 220, relAnchorY - 24 + offsetStep));
+      setTopTranslationCardId(id);
+
       const placeholder: SelectionTranslation = {
         id,
         quote: payload.text,
@@ -597,6 +609,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         page: payload.location.page,
         targetLang,
         side: preferredSide,
+        posX: Math.round(initX),
+        posY: Math.round(initY),
         createdAt: new Date().toISOString(),
         isLoading: true,
       };
@@ -640,17 +654,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const handleFlipSelectionTranslation = useCallback(
     (id: string) => {
+      const areaW = groupsAreaRef.current?.clientWidth ?? 800;
+      setTopTranslationCardId(id);
       setTranslationsByBook((prev) => {
         const cur = prev.get(activeBook.id);
         if (!cur) return prev;
         const nextList = cur.selections.map((item) => {
           if (item.id !== id) return item;
-          const wasFloating = typeof item.posX === 'number' && typeof item.posY === 'number';
+          const nextSide: 'left' | 'right' = item.side === 'left' ? 'right' : 'left';
+          const nextX =
+            nextSide === 'right' ? Math.max(12, areaW - 296) : 16;
           return {
             ...item,
-            side: (wasFloating ? item.side : item.side === 'left' ? 'right' : 'left') as 'left' | 'right',
-            posX: undefined,
-            posY: undefined,
+            side: nextSide,
+            posX: Math.round(nextX),
+            posY: typeof item.posY === 'number' ? item.posY : 64,
           };
         });
         window.folioAPI.saveSelectionTranslations(activeBook.id, nextList).catch(() => {});
@@ -1810,6 +1828,31 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             activeBook.format === 'txt' ||
             activeBook.format === 'md') && (
             <>
+              {activeBook.format === 'epub' && (
+                <>
+                  <button
+                    className="btn btn-ghost btn-icon btn-sm"
+                    title="上一屏（若在章节顶部则切上一章）"
+                    onClick={() => paneRefs.current.get(activeGroupId)?.scrollEpubPage(-1)}
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                  <span
+                    className="epub-page-pill"
+                    title={activeSnapshot?.epubChapter || '当前章节分页（随字号和窗口大小动态计算）'}
+                  >
+                    第 {activeSnapshot?.epubPage ?? 1} / {activeSnapshot?.epubTotalPages ?? 1} 页
+                  </span>
+                  <button
+                    className="btn btn-ghost btn-icon btn-sm"
+                    title="下一屏（若在章节底部则切下一章）"
+                    onClick={() => paneRefs.current.get(activeGroupId)?.scrollEpubPage(1)}
+                  >
+                    <ChevronRight size={15} />
+                  </button>
+                  <span style={{ width: 6 }} />
+                </>
+              )}
               <button
                 className="btn btn-ghost btn-icon btn-sm"
                 title="减小字号（Ctrl+- / Ctrl+滚轮）"
@@ -2002,6 +2045,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 <MarginTranslationCard
                   key={item.id}
                   item={item}
+                  isTop={topTranslationCardId === item.id}
+                  onFocus={setTopTranslationCardId}
                   onJump={handleJumpSelectionTranslation}
                   onMove={handleMoveSelectionTranslation}
                   onDockFlip={handleFlipSelectionTranslation}
@@ -2027,6 +2072,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 <MarginTranslationCard
                   key={item.id}
                   item={item}
+                  isTop={topTranslationCardId === item.id}
+                  onFocus={setTopTranslationCardId}
                   onJump={handleJumpSelectionTranslation}
                   onMove={handleMoveSelectionTranslation}
                   onDockFlip={handleFlipSelectionTranslation}
@@ -2051,6 +2098,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               key={item.id}
               item={item}
               floating
+              isTop={topTranslationCardId === item.id}
+              onFocus={setTopTranslationCardId}
               onJump={handleJumpSelectionTranslation}
               onMove={handleMoveSelectionTranslation}
               onDockFlip={handleFlipSelectionTranslation}

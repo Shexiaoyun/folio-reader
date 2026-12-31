@@ -181,6 +181,11 @@ button {
   font-size: 12px;
   border-radius: 6px;
 }
+.btn-icon.btn-sm {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
 .btn-danger {
   color: var(--danger);
 }
@@ -1378,12 +1383,56 @@ button {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 11px;
+  padding: 10px 11px 8px;
   border-radius: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-md);
-  opacity: 0.96;
+  min-width: 236px;
+  max-width: 520px;
+  overflow: auto;
+}
+.margin-translation-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border);
+  flex-wrap: wrap;
+}
+.margin-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.margin-action-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--border);
+}
+.margin-action-btn.danger {
+  margin-left: auto;
+  color: var(--danger);
+}
+.margin-action-btn.danger:hover {
+  background: rgba(180, 60, 60, 0.1);
+  border-color: var(--danger);
+}
+.epub-page-pill {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 0 6px;
+  white-space: nowrap;
+  user-select: none;
 }
 .margin-translation-header {
   display: flex;
