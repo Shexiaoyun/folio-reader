@@ -96,6 +96,29 @@ def list_models():
     }
 
 
+def decode_audio_to_16k(path: str):
+    """Decode any audio/webm/wav/mp3 file to 16kHz mono float32 numpy array (compatible with av 19+)."""
+    import av
+    import numpy as np
+
+    chunks = []
+    with av.open(path, mode="r") as container:
+        stream = next((s for s in container.streams if s.type == "audio"), None)
+        if stream is None:
+            raise ValueError("No audio stream found in uploaded file")
+        resampler = av.audio.resampler.AudioResampler(
+            format="fltp", layout="mono", rate=16000
+        )
+        for frame in container.decode(stream):
+            for out_frame in resampler.resample(frame):
+                chunks.append(out_frame.to_ndarray()[0])
+        for out_frame in resampler.resample(None):
+            chunks.append(out_frame.to_ndarray()[0])
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32)
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcribe(
     file: UploadFile = File(...),
@@ -114,14 +137,39 @@ async def transcribe(
             tmp_path = tmp.name
 
         whisper = get_model(model if model in AVAILABLE_MODELS else DEFAULT_MODEL)
+        audio_np = decode_audio_to_16k(tmp_path)
         lang = (language or "").strip() or None
-        segments, _info = whisper.transcribe(
-            tmp_path,
-            language=lang,
-            vad_filter=True,
-            beam_size=5,
-        )
-        text = "".join(seg.text for seg in segments).strip()
+        try:
+            segments, _info = whisper.transcribe(
+                audio_np,
+                language=lang,
+                vad_filter=True,
+                beam_size=5,
+            )
+            text = "".join(seg.text for seg in segments).strip()
+        except RuntimeError as rerr:
+            err_msg = str(rerr).lower()
+            if any(k in err_msg for k in ("cublas", "cudnn", "cuda")):
+                # CUDA DLLs missing -> switch cleanly to CPU int8
+                global _model, _device
+                from faster_whisper import WhisperModel
+
+                _model = WhisperModel(
+                    _model_name,
+                    device="cpu",
+                    compute_type="int8",
+                    download_root=str(MODELS_DIR),
+                )
+                _device = "cpu"
+                segments, _info = _model.transcribe(
+                    audio_np,
+                    language=lang,
+                    vad_filter=True,
+                    beam_size=5,
+                )
+                text = "".join(seg.text for seg in segments).strip()
+            else:
+                raise
         return JSONResponse(content={"text": text})
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Whisper transcribe failed: {exc}")
