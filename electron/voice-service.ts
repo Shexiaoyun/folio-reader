@@ -76,6 +76,11 @@ export async function transcribeAudio(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    if (res.status === 404) {
+      throw new Error(
+        `语音识别接口返回 404：当前地址「${endpoint}」不支持 /audio/transcriptions。很多对话模型中转/厂商不提供 STT，请在「设置 → 语音交流 → 语音识别」取消勾选复用 AI 配置，改用 OpenAI / 硅基流动 / Groq 或本地 Whisper 服务。`
+      );
+    }
     throw new Error(
       `语音识别接口错误 (${res.status}): ${errText.slice(0, 320) || res.statusText}`
     );

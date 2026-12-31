@@ -19,6 +19,79 @@ function normalizeChatEndpoint(baseUrl: string): string {
   return `${trimmed}/chat/completions`;
 }
 
+function normalizeModelsEndpoint(baseUrl: string): string {
+  let trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    throw new Error('请先填写接口地址（Base URL）');
+  }
+  trimmed = trimmed.replace(/\/chat\/completions$/i, '');
+  trimmed = trimmed.replace(/\/audio\/(transcriptions|speech)$/i, '');
+  if (trimmed.endsWith('/models')) {
+    return trimmed;
+  }
+  return `${trimmed}/models`;
+}
+
+export async function fetchAvailableModels(
+  baseUrl: string,
+  apiKey: string
+): Promise<{ ok: boolean; models: string[]; error?: string }> {
+  let endpoint: string;
+  try {
+    endpoint = normalizeModelsEndpoint(baseUrl);
+  } catch (err) {
+    return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) };
+  }
+
+  try {
+    const headers: Record<string, string> = {};
+    if (apiKey.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    const res = await fetch(endpoint, { headers, signal: controller.signal });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      return {
+        ok: false,
+        models: [],
+        error: `接口不支持或返回错误 (${res.status}): ${body.slice(0, 200) || res.statusText}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      data?: Array<{ id?: string; name?: string }>;
+      models?: Array<{ id?: string; name?: string }>;
+    };
+    const rawList = Array.isArray(json.data)
+      ? json.data
+      : Array.isArray(json.models)
+      ? json.models
+      : [];
+    const ids = Array.from(
+      new Set(
+        rawList
+          .map((item) => (typeof item.id === 'string' ? item.id : item.name || '').trim())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => a.localeCompare(b));
+
+    if (ids.length === 0) {
+      return { ok: false, models: [], error: '接口返回成功但未包含模型列表' };
+    }
+    return { ok: true, models: ids };
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export function abortAiStream(requestId: string): void {
   const ctrl = activeControllers.get(requestId);
   if (ctrl) {

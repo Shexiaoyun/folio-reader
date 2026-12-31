@@ -36,6 +36,31 @@ const INTENSITY_OPTIONS: Array<{
   },
 ];
 
+const STT_PRESETS = [
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini-transcribe' },
+  { label: '硅基流动 (中文极佳)', baseUrl: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
+  { label: 'Groq (超快)', baseUrl: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
+  { label: '本地 Faster-Whisper', baseUrl: 'http://127.0.0.1:8000/v1', model: 'Systran/faster-whisper-small' },
+];
+
+const TTS_PRESETS = [
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'tts-1', voice: 'alloy' },
+  { label: '硅基流动 CosyVoice', baseUrl: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/CosyVoice2-0.5B', voice: 'FunAudioLLM/CosyVoice2-0.5B:alex' },
+  { label: '本地 Kokoro-FastAPI', baseUrl: 'http://127.0.0.1:8880/v1', model: 'kokoro', voice: 'zf_xiaoxiao' },
+  { label: '本地 Edge-TTS 兼容', baseUrl: 'http://127.0.0.1:5050/v1', model: 'tts-1', voice: 'zh-CN-XiaoxiaoNeural' },
+];
+
+const FALLBACK_AI_MODELS = [
+  'gpt-4o-mini',
+  'gpt-4o',
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'gemini-2.5-flash',
+  'qwen2.5:7b',
+  'Qwen/Qwen2.5-7B-Instruct',
+  'Qwen/Qwen2.5-VL-7B-Instruct',
+];
+
 const AI_PRESETS = [
   { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
   { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
@@ -62,11 +87,101 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   } | null>(null);
   const [migrateOnMove, setMigrateOnMove] = useState(true);
   const [storageMsg, setStorageMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [aiModels, setAiModels] = useState<string[]>(FALLBACK_AI_MODELS);
+  const [fetchingAiModels, setFetchingAiModels] = useState(false);
+  const [aiModelsMsg, setAiModelsMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sttModels, setSttModels] = useState<string[]>([
+    'gpt-4o-mini-transcribe',
+    'whisper-1',
+    'FunAudioLLM/SenseVoiceSmall',
+    'whisper-large-v3-turbo',
+  ]);
+  const [fetchingSttModels, setFetchingSttModels] = useState(false);
+  const [ttsModels, setTtsModels] = useState<string[]>([
+    'tts-1',
+    'tts-1-hd',
+    'gpt-4o-mini-tts',
+    'FunAudioLLM/CosyVoice2-0.5B',
+    'kokoro',
+  ]);
+  const [fetchingTtsModels, setFetchingTtsModels] = useState(false);
+  const [systemVoices, setSystemVoices] = useState<Array<{ name: string; lang: string }>>([]);
 
   useEffect(() => {
     window.folioAPI.getOpenAtLogin().then(setOpenAtLogin).catch(() => {});
     window.folioAPI.getStorageInfo().then(setStorageInfo).catch(() => {});
+
+    const loadVoices = () => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const list = window.speechSynthesis
+        .getVoices()
+        .map((v) => ({ name: v.name, lang: v.lang }))
+        .sort((a, b) => {
+          const az = a.lang.toLowerCase().startsWith('zh') ? 0 : 1;
+          const bz = b.lang.toLowerCase().startsWith('zh') ? 0 : 1;
+          return az - bz || a.name.localeCompare(b.name);
+        });
+      setSystemVoices(list);
+    };
+    loadVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+      return () => {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+      };
+    }
   }, []);
+
+  const handleFetchAiModels = async () => {
+    setFetchingAiModels(true);
+    setAiModelsMsg(null);
+    try {
+      const res = await window.folioAPI.listAiModels({
+        baseUrl: draft.ai.baseUrl,
+        apiKey: draft.ai.apiKey,
+      });
+      if (res.ok && res.models.length > 0) {
+        setAiModels(res.models);
+        setAiModelsMsg({ ok: true, text: `已实时获取 ${res.models.length} 个模型，可在下方输入或下拉选择` });
+      } else {
+        setAiModels(FALLBACK_AI_MODELS);
+        setAiModelsMsg({
+          ok: false,
+          text: `${res.error || '无法获取'}，已保留常用模型预设`,
+        });
+      }
+    } finally {
+      setFetchingAiModels(false);
+    }
+  };
+
+  const handleFetchSttModels = async () => {
+    setFetchingSttModels(true);
+    try {
+      const baseUrl = draft.voice.sttReuseAiConfig ? draft.ai.baseUrl : draft.voice.sttBaseUrl;
+      const apiKey = draft.voice.sttReuseAiConfig ? draft.ai.apiKey : draft.voice.sttApiKey;
+      const res = await window.folioAPI.listAiModels({ baseUrl, apiKey });
+      if (res.ok && res.models.length > 0) {
+        setSttModels(res.models);
+      }
+    } finally {
+      setFetchingSttModels(false);
+    }
+  };
+
+  const handleFetchTtsModels = async () => {
+    setFetchingTtsModels(true);
+    try {
+      const baseUrl = draft.voice.ttsReuseAiConfig ? draft.ai.baseUrl : draft.voice.ttsBaseUrl;
+      const apiKey = draft.voice.ttsReuseAiConfig ? draft.ai.apiKey : draft.voice.ttsApiKey;
+      const res = await window.folioAPI.listAiModels({ baseUrl, apiKey });
+      if (res.ok && res.models.length > 0) {
+        setTtsModels(res.models);
+      }
+    } finally {
+      setFetchingTtsModels(false);
+    }
+  };
 
   const handleChooseDataDir = async () => {
     const picked = await window.folioAPI.chooseStorageDir();
@@ -195,15 +310,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="form-row">
               <div className="form-field">
-                <label className="form-label">模型名称（Model）</label>
+                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>模型名称（Model）</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                    disabled={fetchingAiModels}
+                    onClick={handleFetchAiModels}
+                  >
+                    {fetchingAiModels && <Loader2 size={11} className="spin" />}
+                    拉取模型
+                  </button>
+                </label>
                 <input
                   className="input"
+                  list="folio-ai-models"
                   placeholder="gpt-4o-mini / deepseek-chat"
                   value={draft.ai.model}
                   onChange={(e) =>
                     setDraft((d) => ({ ...d, ai: { ...d.ai, model: e.target.value } }))
                   }
                 />
+                <datalist id="folio-ai-models">
+                  {aiModels.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
               </div>
               <div className="form-field">
                 <label className="form-label">温度（Temperature）</label>
@@ -223,6 +356,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
             </div>
+            {aiModelsMsg && (
+              <span
+                className="form-hint"
+                style={{ color: aiModelsMsg.ok ? 'var(--success)' : 'var(--danger)' }}
+              >
+                {aiModelsMsg.text}
+              </span>
+            )}
 
             <div className="form-field">
               <label className="form-label">API Key（本地 Ollama / LM Studio 可留空）</label>
@@ -333,8 +474,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            {draft.voice.ttsEngine === 'system' && (
+              <div className="form-field">
+                <label className="form-label">系统已安装音色（Windows 离线语音）</label>
+                <select
+                  className="select"
+                  value={draft.voice.ttsSystemVoice ?? ''}
+                  onChange={(e) =>
+                    setDraft((d) => ({
+                      ...d,
+                      voice: { ...d.voice, ttsSystemVoice: e.target.value },
+                    }))
+                  }
+                >
+                  <option value="">自动选择中文音色（默认）</option>
+                  {systemVoices.map((v) => (
+                    <option key={`${v.name}-${v.lang}`} value={v.name}>
+                      {v.name} ({v.lang})
+                    </option>
+                  ))}
+                </select>
+                <span className="form-hint">
+                  可在 Windows「设置 → 时间和语言 → 语音」中添加更多离线语音包；若想玩自定义克隆音色，切换到上方 API 模式接入本地 Kokoro-FastAPI / GPT-SoVITS / CosyVoice 服务即可。
+                </span>
+              </div>
+            )}
+
             {draft.voice.ttsEngine === 'api' && (
               <>
+                <div className="preset-row">
+                  {TTS_PRESETS.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className="preset-pill"
+                      onClick={() =>
+                        setDraft((d) => ({
+                          ...d,
+                          voice: {
+                            ...d.voice,
+                            ttsReuseAiConfig: false,
+                            ttsBaseUrl: p.baseUrl,
+                            ttsModel: p.model,
+                            ttsVoice: p.voice,
+                          },
+                        }))
+                      }
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
@@ -382,9 +572,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
                 <div className="form-row">
                   <div className="form-field">
-                    <label className="form-label">TTS 模型</label>
+                    <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>TTS 模型</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                        disabled={fetchingTtsModels}
+                        onClick={handleFetchTtsModels}
+                      >
+                        拉取
+                      </button>
+                    </label>
                     <input
                       className="input"
+                      list="folio-tts-models"
                       placeholder="tts-1 / gpt-4o-mini-tts"
                       value={draft.voice.ttsModel}
                       onChange={(e) =>
@@ -394,9 +596,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }))
                       }
                     />
+                    <datalist id="folio-tts-models">
+                      {ttsModels.map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="form-field">
-                    <label className="form-label">音色（Voice）</label>
+                    <label className="form-label">音色（Voice / 自定义音色名）</label>
                     <input
                       className="input"
                       placeholder="alloy / nova / shimmer"
@@ -415,6 +622,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="form-field" style={{ marginTop: 4 }}>
               <label className="form-label">语音识别（STT · /audio/transcriptions）</label>
+              <div className="preset-row">
+                {STT_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="preset-pill"
+                    onClick={() =>
+                      setDraft((d) => ({
+                        ...d,
+                        voice: {
+                          ...d.voice,
+                          sttReuseAiConfig: false,
+                          sttBaseUrl: p.baseUrl,
+                          sttModel: p.model,
+                        },
+                      }))
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
               <label className="checkbox-row">
                 <input
                   type="checkbox"
@@ -465,9 +694,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="form-row">
               <div className="form-field">
-                <label className="form-label">STT 模型</label>
+                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>STT 模型</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                    disabled={fetchingSttModels}
+                    onClick={handleFetchSttModels}
+                  >
+                    拉取
+                  </button>
+                </label>
                 <input
                   className="input"
+                  list="folio-stt-models"
                   placeholder="gpt-4o-mini-transcribe / whisper-1"
                   value={draft.voice.sttModel}
                   onChange={(e) =>
@@ -477,6 +718,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }))
                   }
                 />
+                <datalist id="folio-stt-models">
+                  {sttModels.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
               </div>
               <div className="form-field">
                 <label className="form-label">识别语言</label>

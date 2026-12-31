@@ -88,13 +88,13 @@ export class TtsPlaybackQueue {
         if (settings.ttsEngine === 'api') {
           await this.playViaApi(next.text);
         } else {
-          await this.playViaSystem(next.text, settings.ttsRate);
+          await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice);
         }
       } catch {
         // Fallback gently to system TTS if API TTS failed mid-queue (unless stopped)
         if (!this.stopped && settings.ttsEngine === 'api') {
           try {
-            await this.playViaSystem(next.text, settings.ttsRate);
+            await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice);
           } catch {
             // ignore
           }
@@ -109,7 +109,7 @@ export class TtsPlaybackQueue {
     }
   }
 
-  private playViaSystem(text: string, rate: number): Promise<void> {
+  private playViaSystem(text: string, rate: number, preferredVoiceName?: string): Promise<void> {
     return new Promise((resolve) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         resolve();
@@ -120,11 +120,16 @@ export class TtsPlaybackQueue {
       utter.rate = Math.max(0.6, Math.min(2.0, Number(rate) || 1.05));
 
       const voices = window.speechSynthesis.getVoices();
+      const chosen = preferredVoiceName?.trim()
+        ? voices.find((v) => v.name === preferredVoiceName.trim())
+        : undefined;
       const zhVoice =
+        chosen ??
         voices.find((v) => v.lang.toLowerCase().includes('zh-cn')) ??
         voices.find((v) => v.lang.toLowerCase().startsWith('zh'));
       if (zhVoice) {
         utter.voice = zhVoice;
+        utter.lang = zhVoice.lang;
       }
 
       utter.onend = () => resolve();

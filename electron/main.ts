@@ -28,7 +28,7 @@ import {
   updateBook,
   upsertAnnotation,
 } from './storage';
-import { abortAiStream, streamAiExplanation } from './ai-service';
+import { abortAiStream, fetchAvailableModels, streamAiExplanation } from './ai-service';
 import { buildTextEntriesFromRaw, setBookIndex } from './book-index';
 import {
   abortAllTts,
@@ -322,6 +322,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle('ai:abort', (_event, requestId: string) => {
     abortAiStream(requestId);
   });
+
+  ipcMain.handle(
+    'ai:list-models',
+    async (_event, payload: { baseUrl: string; apiKey: string }) => {
+      return fetchAvailableModels(payload.baseUrl, payload.apiKey);
+    }
+  );
 
   ipcMain.handle(
     'voice:transcribe',

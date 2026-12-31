@@ -57,6 +57,10 @@ export interface FolioAPI {
   indexRawBookText: (bookId: string, title: string, rawText: string) => Promise<number>;
   startAiStream: (req: AiStreamRequest) => Promise<void>;
   abortAiStream: (requestId: string) => Promise<void>;
+  listAiModels: (payload: {
+    baseUrl: string;
+    apiKey: string;
+  }) => Promise<{ ok: boolean; models: string[]; error?: string }>;
   onAiChunk: (callback: (event: AiStreamChunkEvent) => void) => () => void;
   transcribeAudio: (payload: {
     audioBytes: Uint8Array;
@@ -121,6 +125,7 @@ const api: FolioAPI = {
     ipcRenderer.invoke('books:index-text', bookId, title, rawText),
   startAiStream: (req) => ipcRenderer.invoke('ai:stream', req),
   abortAiStream: (requestId) => ipcRenderer.invoke('ai:abort', requestId),
+  listAiModels: (payload) => ipcRenderer.invoke('ai:list-models', payload),
   onAiChunk: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: AiStreamChunkEvent) => {
       callback(payload);

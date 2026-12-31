@@ -102,6 +102,7 @@ export interface VoiceSettings {
   sttLanguage: string;
   // Stage 1 & 2: Text-to-Speech
   ttsEngine: TtsEngine;
+  ttsSystemVoice?: string;
   ttsReuseAiConfig: boolean;
   ttsBaseUrl: string;
   ttsApiKey: string;
@@ -230,6 +231,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     sttModel: 'gpt-4o-mini-transcribe',
     sttLanguage: 'zh',
     ttsEngine: 'system',
+    ttsSystemVoice: '',
     ttsReuseAiConfig: true,
     ttsBaseUrl: 'https://api.openai.com/v1',
     ttsApiKey: '',
