@@ -137,9 +137,12 @@ export interface AppSettings {
 }
 
 export interface PageTranslation {
-  key: string; // PDF: "p:12", EPUB/TXT/MD: section key
+  key: string; // PDF: "p:12", EPUB: "e:<href>:p<n>", TXT/MD: "t:p<n>"
   label: string;
   page?: number;
+  cfi?: string;
+  href?: string;
+  scrollRatio?: number;
   sourceMode: 'text' | 'image';
   translatedText: string;
   targetLang: string;
@@ -151,10 +154,15 @@ export interface SelectionTranslation {
   id: string;
   quote: string;
   translatedText: string;
+  location?: BookLocation;
+  rects?: HighlightRect[];
+  context?: string;
   locationLabel?: string;
   page?: number;
   targetLang: string;
   side: 'left' | 'right';
+  posX?: number;
+  posY?: number;
   createdAt: string;
   isLoading?: boolean;
   error?: string;

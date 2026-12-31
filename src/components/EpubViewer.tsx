@@ -11,11 +11,21 @@ import type {
 } from '../../shared/types';
 import { getHighlightMeta } from '../utils';
 
+export interface EpubVisiblePageInfo {
+  key: string;
+  label: string;
+  text: string;
+  href?: string;
+  cfi?: string;
+  scrollRatio?: number;
+}
+
 export interface EpubViewerHandle {
   prev: () => void;
   next: () => void;
-  goTo: (target: string) => void;
+  goTo: (target: string, scrollRatio?: number) => void;
   getCurrentChapterText: () => string;
+  getVisiblePageInfo: () => EpubVisiblePageInfo;
   buildBookIndex: () => Promise<BookIndexEntry[]>;
 }
 
@@ -110,6 +120,8 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
     const [error, setError] = useState<string | null>(null);
     const [ready, setReady] = useState(false);
     const currentChapterRef = useRef<string>('');
+    const currentHrefRef = useRef<string>('');
+    const currentCfiRef = useRef<string>('');
     const annotationsRef = useRef<Annotation[]>(annotations);
     annotationsRef.current = annotations;
     const fontSizeRef = useRef(fontSize);
@@ -117,7 +129,7 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
     const onFontSizeChangeRef = useRef(onFontSizeChange);
     onFontSizeChangeRef.current = onFontSizeChange;
 
-    const resolveAndDisplay = async (rawTarget: string) => {
+    const resolveAndDisplay = async (rawTarget: string, targetScrollRatio?: number) => {
       const rendition = renditionRef.current;
       const epub = bookRef.current;
       if (!rendition || !epub || !rawTarget) return;
@@ -128,6 +140,17 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
       if (rawTarget.startsWith('epubcfi(')) {
         try {
           await rendition.display(rawTarget);
+          if (typeof targetScrollRatio === 'number') {
+            setTimeout(() => {
+              const scroller = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+              if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+                scroller.scrollTop = Math.max(
+                  0,
+                  Math.round(targetScrollRatio * (scroller.scrollHeight - scroller.clientHeight))
+                );
+              }
+            }, 120);
+          }
         } catch (err) {
           console.error('EPUB CFI display error:', err);
         }
@@ -226,10 +249,101 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
         }
       }
 
-      // Manually ensure scroll container jumps to fragment anchor (or top of chapter) in scrolled-doc mode
+      // Manually ensure scroll container jumps to fragment anchor (or scrollRatio / top of chapter) in scrolled-doc mode
       requestAnimationFrame(() => {
-        setTimeout(scrollToHash, 100);
+        setTimeout(() => {
+          if (typeof targetScrollRatio === 'number') {
+            const scroller = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+            if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+              scroller.scrollTop = Math.max(
+                0,
+                Math.round(targetScrollRatio * (scroller.scrollHeight - scroller.clientHeight))
+              );
+              return;
+            }
+          }
+          scrollToHash();
+        }, 120);
       });
+    };
+
+    const getVisiblePageInfo = (): EpubVisiblePageInfo => {
+      const fallbackText = (() => {
+        try {
+          const iframe = containerRef.current?.querySelector('iframe');
+          return (iframe?.contentDocument?.body?.innerText || '').replace(/\s+/g, ' ').trim();
+        } catch {
+          return '';
+        }
+      })();
+      const chName = currentChapterRef.current || 'EPUB';
+      const hrefPart = (currentHrefRef.current || 'chapter').split('#')[0];
+      const safeHref = hrefPart.split('/').pop() || hrefPart;
+
+      try {
+        const scroller = containerRef.current?.querySelector('.epub-container') as HTMLElement | null;
+        const iframe = containerRef.current?.querySelector('iframe');
+        const doc = iframe?.contentDocument;
+        if (!scroller || !iframe || !doc?.body) {
+          return {
+            key: `e:${safeHref}:p1`,
+            label: `${chName} · 第 1 页`,
+            text: fallbackText.slice(0, 1800),
+            href: hrefPart,
+            cfi: currentCfiRef.current || undefined,
+            scrollRatio: 0,
+          };
+        }
+
+        const viewTop = scroller.scrollTop;
+        const viewH = Math.max(200, scroller.clientHeight);
+        const viewBottom = viewTop + viewH;
+        const maxScroll = Math.max(1, scroller.scrollHeight - viewH);
+        const scrollRatio = Math.max(0, Math.min(1, viewTop / maxScroll));
+        const pageIdx = Math.max(1, Math.floor(viewTop / (viewH * 0.88)) + 1);
+
+        const iframeTop =
+          iframe.getBoundingClientRect().top - scroller.getBoundingClientRect().top + viewTop;
+
+        const candidates = Array.from(
+          doc.body.querySelectorAll('h1, h2, h3, h4, h5, h6, p, li, blockquote, pre')
+        ) as HTMLElement[];
+
+        const leafBlocks = candidates.filter(
+          (el) => !el.querySelector('p, h1, h2, h3, h4, h5, h6, li, blockquote, pre')
+        );
+
+        const visibleTexts: string[] = [];
+        for (const el of leafBlocks) {
+          const r = el.getBoundingClientRect();
+          if (r.height === 0 && r.width === 0) continue;
+          const elTop = iframeTop + r.top;
+          const elBottom = elTop + r.height;
+          if (elBottom > viewTop + 8 && elTop < viewBottom - 8) {
+            const t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            if (t) visibleTexts.push(t);
+          }
+        }
+
+        const joined = visibleTexts.join('\n\n').trim() || fallbackText.slice(0, 1800);
+        return {
+          key: `e:${safeHref}:p${pageIdx}`,
+          label: `${chName} · 第 ${pageIdx} 页`,
+          text: joined,
+          href: hrefPart,
+          cfi: currentCfiRef.current || undefined,
+          scrollRatio,
+        };
+      } catch {
+        return {
+          key: `e:${safeHref}:p1`,
+          label: `${chName} · 第 1 页`,
+          text: fallbackText.slice(0, 1800),
+          href: hrefPart,
+          cfi: currentCfiRef.current || undefined,
+          scrollRatio: 0,
+        };
+      }
     };
 
     useImperativeHandle(ref, () => ({
@@ -241,18 +355,13 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
         onSelection(null);
         renditionRef.current?.next();
       },
-      goTo: (target: string) => {
-        resolveAndDisplay(target).catch(() => {});
+      goTo: (target: string, scrollRatio?: number) => {
+        resolveAndDisplay(target, scrollRatio).catch(() => {});
       },
       getCurrentChapterText: () => {
-        try {
-          const iframe = containerRef.current?.querySelector('iframe');
-          const text = iframe?.contentDocument?.body?.innerText || '';
-          return text.replace(/\s+/g, ' ').trim();
-        } catch {
-          return '';
-        }
+        return getVisiblePageInfo().text;
       },
+      getVisiblePageInfo,
       buildBookIndex: async (): Promise<BookIndexEntry[]> => {
         const epub = bookRef.current;
         if (!epub) return [];
@@ -358,7 +467,9 @@ export const EpubViewer = React.forwardRef<EpubViewerHandle, EpubViewerProps>(
           rendition.on('relocated', (location: { start?: { cfi?: string; href?: string; percentage?: number } }) => {
             const cfi = location.start?.cfi;
             if (!cfi) return;
+            currentCfiRef.current = cfi;
             const href = location.start?.href || '';
+            currentHrefRef.current = href;
             const matchedToc = toc.find((t) => t.href && href.includes(t.href.split('#')[0]));
             if (matchedToc) {
               currentChapterRef.current = matchedToc.label;

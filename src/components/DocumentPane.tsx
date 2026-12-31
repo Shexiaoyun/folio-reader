@@ -3,14 +3,16 @@ import { Columns2, Copy, Plus, X } from 'lucide-react';
 import type {
   Annotation,
   BookIndexEntry,
+  BookLocation,
   BookRecord,
+  PageTranslation,
   ReaderTheme,
   SelectionPayload,
   TocItem,
 } from '../../shared/types';
 import { getFormatBadge } from '../utils';
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
-import { EpubViewer, type EpubViewerHandle } from './EpubViewer';
+import { EpubViewer, type EpubViewerHandle, type EpubVisiblePageInfo } from './EpubViewer';
 import { TextViewer, type TextViewerHandle } from './TextViewer';
 
 export interface ReaderTab {
@@ -49,8 +51,11 @@ export interface DocumentPaneHandle {
   prevChapter: () => void;
   nextChapter: () => void;
   jumpToAnnotation: (ann: Annotation) => void;
+  jumpToLocation: (loc: BookLocation) => void;
+  jumpToPageTranslation: (entry: PageTranslation) => void;
   jumpToTocItem: (item: TocItem) => void;
   getCurrentText: (pageNum?: number) => Promise<string>;
+  getVisiblePageInfo: (pageNum?: number) => Promise<EpubVisiblePageInfo & { page?: number }>;
   getPageImageDataUrl: (pageNum?: number) => Promise<string>;
   buildBookIndex: () => Promise<BookIndexEntry[]>;
   getSnapshot: () => PaneSnapshot | null;
@@ -265,6 +270,35 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         prevChapter: () => epubRef.current?.prev(),
         nextChapter: () => epubRef.current?.next(),
         jumpToAnnotation,
+        jumpToLocation: (loc: BookLocation) => {
+          if (!activeBook) return;
+          if (activeBook.format === 'pdf' && loc.page) {
+            goToPage(loc.page);
+          } else if (activeBook.format === 'epub' && loc.cfi) {
+            epubRef.current?.goTo(loc.cfi);
+          } else if (activeBook.format === 'txt' || activeBook.format === 'md') {
+            if (loc.label) {
+              const els = document.querySelectorAll(
+                `.pane-${group.id} .text-paper h1, .pane-${group.id} .text-paper h2, .pane-${group.id} .text-paper h3, .pane-${group.id} .text-paper p`
+              );
+              for (const el of Array.from(els)) {
+                if (el.textContent && el.textContent.includes(loc.label)) {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  break;
+                }
+              }
+            }
+          }
+        },
+        jumpToPageTranslation: (entry: PageTranslation) => {
+          if (!activeBook) return;
+          if (activeBook.format === 'pdf' && entry.page) {
+            goToPage(entry.page);
+          } else if (activeBook.format === 'epub') {
+            const target = entry.href || entry.cfi;
+            if (target) epubRef.current?.goTo(target, entry.scrollRatio);
+          }
+        },
         jumpToTocItem,
         getCurrentText: async (pageNum?: number) => {
           if (!activeBook) return '';
@@ -278,6 +312,24 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             return textRef.current.getCurrentSectionText();
           }
           return '';
+        },
+        getVisiblePageInfo: async (pageNum?: number) => {
+          if (!activeBook) {
+            return { key: 'empty', label: '当前页', text: '' };
+          }
+          if (activeBook.format === 'pdf' && pdfRef.current) {
+            const p = pageNum ?? currentState.page;
+            const text = await pdfRef.current.getPageText(p);
+            return { key: `p:${p}`, label: `第 ${p} 页`, text, page: p };
+          }
+          if (activeBook.format === 'epub' && epubRef.current) {
+            return epubRef.current.getVisiblePageInfo();
+          }
+          if ((activeBook.format === 'txt' || activeBook.format === 'md') && textRef.current) {
+            const text = textRef.current.getCurrentSectionText();
+            return { key: `t:${activeBook.id}:cur`, label: '当前视图', text };
+          }
+          return { key: 'empty', label: '当前页', text: '' };
         },
         getPageImageDataUrl: async (pageNum?: number) => {
           if (!activeBook || activeBook.format !== 'pdf' || !pdfRef.current) return '';

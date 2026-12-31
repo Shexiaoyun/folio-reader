@@ -12,7 +12,6 @@ import {
   List,
   Minus,
   Moon,
-  MoveHorizontal,
   NotebookPen,
   PanelRightClose,
   PanelRightOpen,
@@ -25,7 +24,6 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-  Copy,
   Loader2,
 } from 'lucide-react';
 import type {
@@ -54,6 +52,7 @@ import { SelectionPopover } from './SelectionPopover';
 import { NotesPanel } from './NotesPanel';
 import { AiPanel } from './AiPanel';
 import { TranslationPanel } from './TranslationPanel';
+import { MarginTranslationCard } from './MarginTranslationCard';
 import { ScreenshotOverlay } from './ScreenshotOverlay';
 import { TtsPlaybackQueue } from '../voice/tts-queue';
 import { extractCompleteSentences } from '../voice/speech-text';
@@ -114,6 +113,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     () => new Map()
   );
   const [translatingPageKey, setTranslatingPageKey] = useState<string | null>(null);
+  const [selectedEpubPage, setSelectedEpubPage] = useState<{
+    bookId: string;
+    key: string;
+    label: string;
+  } | null>(null);
   const [undoByBook, setUndoByBook] = useState<
     Record<string, Array<{ label: string; before: Annotation[]; after: Annotation[] }>>
   >({});
@@ -210,9 +214,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const currentPageKey =
     activeBook.format === 'pdf'
       ? `p:${activePage}`
-      : `sec:${activeBook.currentCfi || 'current'}`;
+      : selectedEpubPage?.bookId === activeBook.id
+      ? selectedEpubPage.key
+      : `e:current`;
   const currentPageLabel =
-    activeBook.format === 'pdf' ? `第 ${activePage} 页` : '当前章节';
+    activeBook.format === 'pdf'
+      ? `第 ${activePage} 页`
+      : selectedEpubPage?.bookId === activeBook.id
+      ? selectedEpubPage.label
+      : '当前页';
   const activePageTranslation: PageTranslation | null =
     activeTranslations.pages[currentPageKey] ?? null;
   const cachedPageTranslations = useMemo(() => {
@@ -221,8 +231,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       return b.updatedAt.localeCompare(a.updatedAt);
     });
   }, [activeTranslations.pages]);
-  const leftSelections = activeTranslations.selections.filter((s) => s.side === 'left');
-  const rightSelections = activeTranslations.selections.filter((s) => s.side !== 'left');
+  const floatingSelections = activeTranslations.selections.filter(
+    (s) => typeof s.posX === 'number' && typeof s.posY === 'number'
+  );
+  const leftSelections = activeTranslations.selections.filter(
+    (s) => !(typeof s.posX === 'number' && typeof s.posY === 'number') && s.side === 'left'
+  );
+  const rightSelections = activeTranslations.selections.filter(
+    (s) => !(typeof s.posX === 'number' && typeof s.posY === 'number') && s.side !== 'left'
+  );
   const targetLang = settings.translationTargetLang?.trim() || '简体中文';
   const activeUndoStack = undoByBook[activeBook.id] ?? [];
   const activeRedoStack = redoByBook[activeBook.id] ?? [];
@@ -470,17 +487,25 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setSidebarOpen(true);
       setActiveTab('translate');
 
-      const existing = activeTranslations.pages[currentPageKey];
+      const pane = paneRefs.current.get(activeGroupId);
+      if (!pane) return;
+
+      const pageInfo = await pane.getVisiblePageInfo(activePage);
+      const pageKey = pageInfo.key;
+      const pageLabel = pageInfo.label;
+
+      if (activeBook.format !== 'pdf') {
+        setSelectedEpubPage({ bookId: activeBook.id, key: pageKey, label: pageLabel });
+      }
+
+      const existing = activeTranslations.pages[pageKey];
       if (existing && !forceRefresh) {
         return;
       }
 
-      const pane = paneRefs.current.get(activeGroupId);
-      if (!pane) return;
-
-      setTranslatingPageKey(currentPageKey);
+      setTranslatingPageKey(pageKey);
       try {
-        const text = (await pane.getCurrentText(activePage))?.trim() ?? '';
+        const text = pageInfo.text.trim();
         let sourceMode: 'text' | 'image' = 'text';
         let imageDataUrl = '';
 
@@ -511,9 +536,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         }
 
         const entry: PageTranslation = {
-          key: currentPageKey,
-          label: currentPageLabel,
+          key: pageKey,
+          label: pageLabel,
           page: activeBook.format === 'pdf' ? activePage : undefined,
+          href: pageInfo.href,
+          cfi: pageInfo.cfi,
+          scrollRatio: pageInfo.scrollRatio,
           sourceMode,
           translatedText: res.text,
           targetLang,
@@ -522,7 +550,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         };
         const updated = await window.folioAPI.savePageTranslation(activeBook.id, entry);
         setTranslationsByBook((prev) => new Map(prev).set(activeBook.id, updated));
-        onToast(`已完成${currentPageLabel}翻译并持久化保存到本地`, 'success');
+        onToast(`已完成「${pageLabel}」翻译并持久化保存到本地`, 'success');
       } catch (err) {
         onToast(err instanceof Error ? err.message : String(err), 'error');
       } finally {
@@ -531,8 +559,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     },
     [
       activeTranslations.pages,
-      currentPageKey,
-      currentPageLabel,
       activeGroupId,
       activePage,
       activeBook.id,
@@ -564,6 +590,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         id,
         quote: payload.text,
         translatedText: '',
+        location: payload.location,
+        rects: payload.rects,
+        context: payload.context,
         locationLabel: payload.location.label,
         page: payload.location.page,
         targetLang,
@@ -614,16 +643,86 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setTranslationsByBook((prev) => {
         const cur = prev.get(activeBook.id);
         if (!cur) return prev;
+        const nextList = cur.selections.map((item) => {
+          if (item.id !== id) return item;
+          const wasFloating = typeof item.posX === 'number' && typeof item.posY === 'number';
+          return {
+            ...item,
+            side: (wasFloating ? item.side : item.side === 'left' ? 'right' : 'left') as 'left' | 'right',
+            posX: undefined,
+            posY: undefined,
+          };
+        });
+        window.folioAPI.saveSelectionTranslations(activeBook.id, nextList).catch(() => {});
+        return new Map(prev).set(activeBook.id, { ...cur, selections: nextList });
+      });
+    },
+    [activeBook.id]
+  );
+
+  const handleMoveSelectionTranslation = useCallback(
+    (id: string, posX: number, posY: number) => {
+      setTranslationsByBook((prev) => {
+        const cur = prev.get(activeBook.id);
+        if (!cur) return prev;
         const nextList = cur.selections.map((item) =>
-          item.id === id
-            ? { ...item, side: (item.side === 'left' ? 'right' : 'left') as 'left' | 'right' }
-            : item
+          item.id === id ? { ...item, posX, posY } : item
         );
         window.folioAPI.saveSelectionTranslations(activeBook.id, nextList).catch(() => {});
         return new Map(prev).set(activeBook.id, { ...cur, selections: nextList });
       });
     },
     [activeBook.id]
+  );
+
+  const handleEditSelectionTranslation = useCallback(
+    (id: string, nextText: string) => {
+      setTranslationsByBook((prev) => {
+        const cur = prev.get(activeBook.id);
+        if (!cur) return prev;
+        const nextList = cur.selections.map((item) =>
+          item.id === id ? { ...item, translatedText: nextText } : item
+        );
+        window.folioAPI.saveSelectionTranslations(activeBook.id, nextList).catch(() => {});
+        return new Map(prev).set(activeBook.id, { ...cur, selections: nextList });
+      });
+      onToast('译文修改已保存', 'success');
+    },
+    [activeBook.id, onToast]
+  );
+
+  const handleJumpSelectionTranslation = useCallback(
+    (item: SelectionTranslation) => {
+      const pane = paneRefs.current.get(activeGroupId);
+      if (!pane) return;
+      if (item.location) {
+        pane.jumpToLocation(item.location);
+      } else if (item.page) {
+        pane.goToPage(item.page);
+      }
+    },
+    [activeGroupId]
+  );
+
+  const handleAddTranslationToNotes = useCallback(
+    async (item: SelectionTranslation) => {
+      const selPayload: SelectionPayload = {
+        text: item.quote,
+        context: item.context,
+        location: item.location ?? {
+          page: item.page,
+          label: item.locationLabel || (item.page ? `第 ${item.page} 页` : '划选译文'),
+        },
+        rects: item.rects,
+        anchorX: 0,
+        anchorY: 0,
+      };
+      await createAnnotation(activeBook.id, selPayload, 'highlight', 'blue', item.translatedText);
+      setSidebarOpen(true);
+      setActiveTab('notes');
+      onToast('已将原文与译文添加到笔记', 'success');
+    },
+    [activeBook.id, onToast]
   );
 
   const handleDismissSelectionTranslation = useCallback(
@@ -1896,59 +1995,28 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             </React.Fragment>
           ))}
 
-          {/* Side marginalia cards for selection translations (left / right edges of document) */}
+          {/* Side marginalia cards for selection translations (docked left/right or freely dragged) */}
           {leftSelections.length > 0 && (
             <div className="translation-margin left">
               {leftSelections.map((item) => (
-                <div key={item.id} className="margin-translation-card">
-                  <div className="margin-translation-header">
-                    <span>{item.locationLabel || (item.page ? `第 ${item.page} 页` : '划选译文')}</span>
-                    <div style={{ display: 'flex', gap: 2 }}>
-                      <button
-                        className="btn btn-ghost btn-icon btn-sm"
-                        style={{ width: 22, height: 22 }}
-                        title="移到右侧"
-                        onClick={() => handleFlipSelectionTranslation(item.id)}
-                      >
-                        <MoveHorizontal size={12} />
-                      </button>
-                      {item.translatedText && (
-                        <button
-                          className="btn btn-ghost btn-icon btn-sm"
-                          style={{ width: 22, height: 22 }}
-                          title="复制译文"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(item.translatedText).catch(() => {});
-                            onToast('已复制译文', 'success');
-                          }}
-                        >
-                          <Copy size={11} />
-                        </button>
-                      )}
-                      <button
-                        className="btn btn-ghost btn-icon btn-sm"
-                        style={{ width: 22, height: 22 }}
-                        title="关闭"
-                        onClick={() => handleDismissSelectionTranslation(item.id)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="margin-translation-quote">{item.quote}</div>
-                  {item.isLoading ? (
-                    <div className="margin-translation-body" style={{ color: 'var(--text-subtle)' }}>
-                      <Loader2 size={12} className="spin" style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      翻译中…
-                    </div>
-                  ) : item.error ? (
-                    <div className="margin-translation-body" style={{ color: 'var(--danger)' }}>
-                      {item.error}
-                    </div>
-                  ) : (
-                    <div className="margin-translation-body">{item.translatedText}</div>
-                  )}
-                </div>
+                <MarginTranslationCard
+                  key={item.id}
+                  item={item}
+                  onJump={handleJumpSelectionTranslation}
+                  onMove={handleMoveSelectionTranslation}
+                  onDockFlip={handleFlipSelectionTranslation}
+                  onSaveEdit={handleEditSelectionTranslation}
+                  onAddToNotes={(it) => {
+                    handleAddTranslationToNotes(it).catch((err) =>
+                      onToast(err instanceof Error ? err.message : String(err), 'error')
+                    );
+                  }}
+                  onCopy={(text) => {
+                    navigator.clipboard?.writeText(text).catch(() => {});
+                    onToast('已复制译文', 'success');
+                  }}
+                  onDelete={handleDismissSelectionTranslation}
+                />
               ))}
             </div>
           )}
@@ -1956,58 +2024,49 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           {rightSelections.length > 0 && (
             <div className="translation-margin right">
               {rightSelections.map((item) => (
-                <div key={item.id} className="margin-translation-card">
-                  <div className="margin-translation-header">
-                    <span>{item.locationLabel || (item.page ? `第 ${item.page} 页` : '划选译文')}</span>
-                    <div style={{ display: 'flex', gap: 2 }}>
-                      <button
-                        className="btn btn-ghost btn-icon btn-sm"
-                        style={{ width: 22, height: 22 }}
-                        title="移到左侧"
-                        onClick={() => handleFlipSelectionTranslation(item.id)}
-                      >
-                        <MoveHorizontal size={12} />
-                      </button>
-                      {item.translatedText && (
-                        <button
-                          className="btn btn-ghost btn-icon btn-sm"
-                          style={{ width: 22, height: 22 }}
-                          title="复制译文"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(item.translatedText).catch(() => {});
-                            onToast('已复制译文', 'success');
-                          }}
-                        >
-                          <Copy size={11} />
-                        </button>
-                      )}
-                      <button
-                        className="btn btn-ghost btn-icon btn-sm"
-                        style={{ width: 22, height: 22 }}
-                        title="关闭"
-                        onClick={() => handleDismissSelectionTranslation(item.id)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="margin-translation-quote">{item.quote}</div>
-                  {item.isLoading ? (
-                    <div className="margin-translation-body" style={{ color: 'var(--text-subtle)' }}>
-                      <Loader2 size={12} className="spin" style={{ verticalAlign: 'middle', marginRight: 5 }} />
-                      翻译中…
-                    </div>
-                  ) : item.error ? (
-                    <div className="margin-translation-body" style={{ color: 'var(--danger)' }}>
-                      {item.error}
-                    </div>
-                  ) : (
-                    <div className="margin-translation-body">{item.translatedText}</div>
-                  )}
-                </div>
+                <MarginTranslationCard
+                  key={item.id}
+                  item={item}
+                  onJump={handleJumpSelectionTranslation}
+                  onMove={handleMoveSelectionTranslation}
+                  onDockFlip={handleFlipSelectionTranslation}
+                  onSaveEdit={handleEditSelectionTranslation}
+                  onAddToNotes={(it) => {
+                    handleAddTranslationToNotes(it).catch((err) =>
+                      onToast(err instanceof Error ? err.message : String(err), 'error')
+                    );
+                  }}
+                  onCopy={(text) => {
+                    navigator.clipboard?.writeText(text).catch(() => {});
+                    onToast('已复制译文', 'success');
+                  }}
+                  onDelete={handleDismissSelectionTranslation}
+                />
               ))}
             </div>
           )}
+
+          {floatingSelections.map((item) => (
+            <MarginTranslationCard
+              key={item.id}
+              item={item}
+              floating
+              onJump={handleJumpSelectionTranslation}
+              onMove={handleMoveSelectionTranslation}
+              onDockFlip={handleFlipSelectionTranslation}
+              onSaveEdit={handleEditSelectionTranslation}
+              onAddToNotes={(it) => {
+                handleAddTranslationToNotes(it).catch((err) =>
+                  onToast(err instanceof Error ? err.message : String(err), 'error')
+                );
+              }}
+              onCopy={(text) => {
+                navigator.clipboard?.writeText(text).catch(() => {});
+                onToast('已复制译文', 'success');
+              }}
+              onDelete={handleDismissSelectionTranslation}
+            />
+          ))}
         </div>
 
         {sidebarOpen && (
@@ -2120,9 +2179,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   onTranslatePage={(force) => handleTranslatePage(force).catch(() => {})}
                   onDeletePage={(key) => handleDeletePageTranslation(key).catch(() => {})}
                   onJumpToPage={(entry) => {
-                    if (entry.page && activeBook.format === 'pdf') {
-                      paneRefs.current.get(activeGroupId)?.goToPage(entry.page);
+                    if (activeBook.format !== 'pdf') {
+                      setSelectedEpubPage({
+                        bookId: activeBook.id,
+                        key: entry.key,
+                        label: entry.label,
+                      });
                     }
+                    paneRefs.current.get(activeGroupId)?.jumpToPageTranslation(entry);
                   }}
                   onSpeakTranslation={(text) =>
                     ttsQueueRef.current?.speakImmediate(text, `trans:${currentPageKey}`)
