@@ -4,6 +4,12 @@ import { cleanTextForSpeech } from './speech-text';
 
 export type TtsStateListener = (speakingId: string | null) => void;
 
+export interface TtsQueueOptions {
+  allowSystemFallback?: boolean;
+  onError?: (err: Error) => void;
+  onPlaying?: (messageId: string) => void;
+}
+
 export class TtsPlaybackQueue {
   private queue: Array<{ text: string; messageId: string }> = [];
   private playing = false;
@@ -14,10 +20,20 @@ export class TtsPlaybackQueue {
   private currentReqId: string | null = null;
   private onStateChange: TtsStateListener;
   private getVoiceSettings: () => VoiceSettings;
+  private allowSystemFallback: boolean;
+  private onError?: (err: Error) => void;
+  private onPlaying?: (messageId: string) => void;
 
-  constructor(getVoiceSettings: () => VoiceSettings, onStateChange: TtsStateListener) {
+  constructor(
+    getVoiceSettings: () => VoiceSettings,
+    onStateChange: TtsStateListener,
+    options?: TtsQueueOptions
+  ) {
     this.getVoiceSettings = getVoiceSettings;
     this.onStateChange = onStateChange;
+    this.allowSystemFallback = options?.allowSystemFallback ?? true;
+    this.onError = options?.onError;
+    this.onPlaying = options?.onPlaying;
   }
 
   enqueue(rawText: string, messageId: string): void {
@@ -86,15 +102,19 @@ export class TtsPlaybackQueue {
       const settings = this.getVoiceSettings();
       try {
         if (settings.ttsEngine === 'api') {
-          await this.playViaApi(next.text);
+          await this.playViaApi(next.text, next.messageId);
         } else {
-          await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice);
+          await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice, next.messageId);
         }
-      } catch {
-        // Fallback gently to system TTS if API TTS failed mid-queue (unless stopped)
-        if (!this.stopped && settings.ttsEngine === 'api') {
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        if (!this.stopped) {
+          this.onError?.(error);
+        }
+        // Fallback gently to system TTS if allowed (never during explicit preview)
+        if (!this.stopped && settings.ttsEngine === 'api' && this.allowSystemFallback) {
           try {
-            await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice);
+            await this.playViaSystem(next.text, settings.ttsRate, settings.ttsSystemVoice, next.messageId);
           } catch {
             // ignore
           }
@@ -109,10 +129,15 @@ export class TtsPlaybackQueue {
     }
   }
 
-  private playViaSystem(text: string, rate: number, preferredVoiceName?: string): Promise<void> {
-    return new Promise((resolve) => {
+  private playViaSystem(
+    text: string,
+    rate: number,
+    preferredVoiceName?: string,
+    messageId?: string
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        resolve();
+        reject(new Error('当前环境不支持系统离线语音 (speechSynthesis)'));
         return;
       }
       const utter = new SpeechSynthesisUtterance(text);
@@ -132,13 +157,19 @@ export class TtsPlaybackQueue {
         utter.lang = zhVoice.lang;
       }
 
+      utter.onstart = () => {
+        if (messageId && !this.stopped) this.onPlaying?.(messageId);
+      };
       utter.onend = () => resolve();
-      utter.onerror = () => resolve();
+      utter.onerror = (ev) => {
+        if (this.stopped) resolve();
+        else reject(new Error(`系统语音播放失败：${ev.error || 'unknown'}`));
+      };
       window.speechSynthesis.speak(utter);
     });
   }
 
-  private async playViaApi(text: string): Promise<void> {
+  private async playViaApi(text: string, messageId: string): Promise<void> {
     const reqId = uid();
     this.currentReqId = reqId;
     const result = await window.folioAPI.synthesizeSpeech({ requestId: reqId, text });
@@ -151,20 +182,38 @@ export class TtsPlaybackQueue {
     const url = URL.createObjectURL(blob);
     this.currentAudioUrl = url;
 
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
       const audio = new Audio(url);
       this.currentAudio = audio;
-      const done = () => {
+      let settled = false;
+      const cleanup = () => {
         if (this.currentAudio === audio) this.currentAudio = null;
         if (this.currentAudioUrl === url) {
           URL.revokeObjectURL(url);
           this.currentAudioUrl = null;
         }
+      };
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve();
       };
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (this.stopped) resolve();
+        else reject(err);
+      };
+      audio.onplaying = () => {
+        if (!this.stopped) this.onPlaying?.(messageId);
+      };
       audio.onended = done;
-      audio.onerror = done;
-      audio.play().catch(done);
+      audio.onerror = () => fail(new Error('音频解码或播放失败'));
+      audio.play().catch((err) =>
+        fail(err instanceof Error ? err : new Error(`音频播放失败：${String(err)}`))
+      );
     });
   }
 }

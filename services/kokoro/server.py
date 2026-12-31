@@ -146,6 +146,10 @@ def resolve_voice_style(kokoro, requested: str, text: str):
 
     if requested in _custom_voices:
         return _custom_voices[requested]
+    if requested and _voices and requested not in _voices:
+        raise ValueError(
+            f"Kokoro 未找到音色「{requested}」（如果是 CosyVoice2 克隆音色，请将 TTS Base URL 改为 http://127.0.0.1:9880/v1；否则请点击「拉取音色」选择如 zf_001 / zm_009）"
+        )
     return pick_voice(requested, text)
 
 
@@ -260,7 +264,10 @@ def create_speech(req: SpeechRequest):
         raise HTTPException(status_code=503, detail=str(exc))
 
     requested_voice = (req.voice or "zf_001").strip()
-    voice_arg = resolve_voice_style(kokoro, requested_voice, text)
+    try:
+        voice_arg = resolve_voice_style(kokoro, requested_voice, text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     is_zh = requested_voice.startswith(("zf_", "zm_")) or has_cjk(text)
     speed = max(0.5, min(2.0, float(req.speed or 1.0)))
     config_exists = Path(os.environ.get("KOKORO_CONFIG", str(DEFAULT_CONFIG))).exists()

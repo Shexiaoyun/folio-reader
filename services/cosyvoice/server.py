@@ -150,7 +150,16 @@ def create_speech(req: SpeechRequest):
         )
 
     requested = (req.voice or "").strip()
-    chosen = next((v for v in voices if v["id"] == requested), voices[0])
+    if requested:
+        chosen = next((v for v in voices if v["id"] == requested), None)
+        if chosen is None:
+            available = ", ".join(v["id"] for v in voices)
+            raise HTTPException(
+                status_code=400,
+                detail=f"未找到参考音色「{requested}」，当前可用音色：{available}",
+            )
+    else:
+        chosen = voices[0]
     audio_path = chosen["audioPath"]
     txt_path = VOICES_DIR / f"{chosen['id']}.txt"
     prompt_text = txt_path.read_text(encoding="utf-8").strip() if txt_path.exists() else ""

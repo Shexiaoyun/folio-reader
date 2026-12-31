@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FolderOpen, Loader2, RotateCcw, Volume2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, FolderOpen, Loader2, RotateCcw, Square, Volume2, X, XCircle } from 'lucide-react';
 import type { AiAgentIntensity, AppSettings, TriliumTestResult, TtsEngine } from '../../shared/types';
 import { TtsPlaybackQueue } from '../voice/tts-queue';
 import { ModelComboBox } from './ModelComboBox';
@@ -103,13 +103,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }, 150);
   }, [draft, onSave]);
 
+  const previewQueueRef = React.useRef<TtsPlaybackQueue | null>(null);
+  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [previewMsg, setPreviewMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const stopPreview = () => {
+    previewQueueRef.current?.stop();
+    previewQueueRef.current = null;
+    setPreviewState('idle');
+  };
+
+  useEffect(() => {
+    return () => {
+      previewQueueRef.current?.stop();
+      previewQueueRef.current = null;
+    };
+  }, []);
+
   const handleClose = () => {
+    stopPreview();
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
       onSave(latestDraftRef.current).catch(() => {});
     }
     onClose();
+  };
+
+  const formatPreviewError = (err: Error, voice: AppSettings['voice']): string => {
+    const raw = err.message || String(err);
+    const baseUrl = voice.ttsReuseAiConfig ? latestDraftRef.current.ai.baseUrl : voice.ttsBaseUrl;
+    if (raw.includes('fetch failed') || raw.includes('ECONNREFUSED')) {
+      if (baseUrl.includes(':9880')) {
+        return '无法连接本地 CosyVoice2 (127.0.0.1:9880)，请先点击上方「本地 CosyVoice2 → 启动」。';
+      }
+      if (baseUrl.includes(':8880')) {
+        return '无法连接本地 Kokoro (127.0.0.1:8880)，请先点击上方「本地 Kokoro → 启动」。';
+      }
+      return `无法连接 TTS 接口（${baseUrl || '未填写'}）：${raw}`;
+    }
+    if (baseUrl.includes(':8880') && /cosy/i.test(voice.ttsModel)) {
+      return `${raw}（检测到 TTS 地址是 Kokoro 端口 8880，但模型是 CosyVoice2，请点击预设「本地 CosyVoice2 (声音克隆)」切换为 9880）`;
+    }
+    return raw;
+  };
+
+  const handlePreviewVoice = async () => {
+    if (previewState !== 'idle') {
+      stopPreview();
+      setPreviewMsg(null);
+      return;
+    }
+
+    // Flush pending debounced auto-save so main process uses the exact latest voice config
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const current = latestDraftRef.current;
+    try {
+      await onSave(current);
+      setSaveState('saved');
+    } catch {
+      // continue and let IPC surface any error
+    }
+
+    const voice = current.voice;
+    const activeLabel =
+      voice.ttsEngine === 'system'
+        ? voice.ttsSystemVoice || '系统默认中文音色'
+        : voice.ttsVoice || '(未填写音色)';
+
+    setPreviewState('loading');
+    setPreviewMsg({
+      ok: true,
+      text:
+        voice.ttsEngine === 'api' && voice.ttsBaseUrl.includes(':9880')
+          ? `正在使用「${activeLabel}」合成（首次加载 CosyVoice2 模型可能需 10~20 秒）…`
+          : `正在使用「${activeLabel}」合成语音…`,
+    });
+
+    const q = new TtsPlaybackQueue(
+      () => latestDraftRef.current.voice,
+      (speakingId) => {
+        if (speakingId === null) {
+          setPreviewState('idle');
+        }
+      },
+      {
+        allowSystemFallback: false,
+        onPlaying: () => {
+          setPreviewState('playing');
+          setPreviewMsg({ ok: true, text: `正在试听（音色：${activeLabel}）` });
+        },
+        onError: (err) => {
+          setPreviewState('idle');
+          setPreviewMsg({ ok: false, text: formatPreviewError(err, latestDraftRef.current.voice) });
+        },
+      }
+    );
+    previewQueueRef.current = q;
+    q.speakImmediate('你好，我是 Folio Reader 的语音伴读助手，很高兴和你一起读书。', 'preview');
   };
   const [storageInfo, setStorageInfo] = useState<{
     dataDir: string;
@@ -187,13 +281,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .getKokoroStatus()
       .then((st) => {
         setKokoroStatus(st);
-        if (st.voices.length > 0) {
+        if (st.voices.length > 0 && latestDraftRef.current.voice.ttsBaseUrl.includes(':8880')) {
           setTtsVoices(st.voices.map((v) => ({ value: v.id, label: v.name })));
         }
       })
       .catch(() => {});
     window.folioAPI.getLocalVoiceStatus('stt').then(setSttStatus).catch(() => {});
-    window.folioAPI.getLocalVoiceStatus('cosyvoice').then(setCosyStatus).catch(() => {});
+    window.folioAPI
+      .getLocalVoiceStatus('cosyvoice')
+      .then((st) => {
+        setCosyStatus(st);
+        if (st.voices.length > 0 && latestDraftRef.current.voice.ttsBaseUrl.includes(':9880')) {
+          setTtsVoices(st.voices.map((v) => ({ value: v.id, label: v.name })));
+        }
+      })
+      .catch(() => {});
 
     const loadVoices = () => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -334,10 +436,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (res.ok && res.voiceId) {
       setRefVoiceName('');
       setRefVoicePrompt('');
-      setRefVoiceMsg(`已添加参考音色：${res.voiceId}`);
+      setRefVoiceMsg(`已添加参考音色「${res.voiceId}」，并已切换为本地 CosyVoice2 (127.0.0.1:9880)`);
       setDraft((d) => ({
         ...d,
-        voice: { ...d.voice, ttsVoice: res.voiceId! },
+        voice: {
+          ...d.voice,
+          ttsEngine: 'api',
+          ttsReuseAiConfig: false,
+          ttsBaseUrl: cosyStatus?.url || 'http://127.0.0.1:9880/v1',
+          ttsModel: 'cosyvoice2',
+          ttsVoice: res.voiceId!,
+        },
       }));
       const refreshed = await window.folioAPI.getLocalVoiceStatus('cosyvoice').catch(() => null);
       if (refreshed) {
@@ -579,15 +688,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 className="btn btn-sm"
                 type="button"
-                onClick={() => {
-                  const q = new TtsPlaybackQueue(() => draft.voice, () => {});
-                  q.speakImmediate('你好，我是 Folio Reader 的语音伴读助手，很高兴和你一起读书。', 'preview');
-                }}
+                onClick={handlePreviewVoice}
               >
-                <Volume2 size={13} />
-                试听朗读
+                {previewState === 'loading' ? (
+                  <Loader2 size={13} className="spin" />
+                ) : previewState === 'playing' ? (
+                  <Square size={12} />
+                ) : (
+                  <Volume2 size={13} />
+                )}
+                {previewState === 'loading'
+                  ? '合成中…'
+                  : previewState === 'playing'
+                  ? '停止试听'
+                  : '试听朗读'}
               </button>
             </h4>
+            {previewMsg && (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: previewMsg.ok ? 'var(--text-muted)' : 'var(--danger)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                {!previewMsg.ok && <XCircle size={14} />}
+                <span>{previewMsg.text}</span>
+              </div>
+            )}
 
             <div className="form-row">
               <div className="form-field">
