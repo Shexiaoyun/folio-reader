@@ -1,5 +1,5 @@
 import React from 'react';
-import { MessageSquarePlus, Send, Sparkles, Underline } from 'lucide-react';
+import { Languages, MessageSquarePlus, Send, Sparkles, Underline } from 'lucide-react';
 import type { AnnotationStyle, HighlightColor, SelectionPayload } from '../../shared/types';
 import { HIGHLIGHT_COLORS } from '../utils';
 
@@ -7,6 +7,7 @@ interface SelectionPopoverProps {
   selection: SelectionPayload;
   onHighlight: (style: AnnotationStyle, color: HighlightColor) => void;
   onAddNote: (color: HighlightColor) => void;
+  onTranslate: () => void;
   onAskAi: () => void;
   onSendTrilium: () => void;
 }
@@ -15,10 +16,11 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
   selection,
   onHighlight,
   onAddNote,
+  onTranslate,
   onAskAi,
   onSendTrilium,
 }) => {
-  const clampedX = Math.max(210, Math.min(window.innerWidth - 210, selection.anchorX));
+  const clampedX = Math.max(250, Math.min(window.innerWidth - 250, selection.anchorX));
   const topY = selection.anchorY < 64 ? selection.anchorY + 56 : selection.anchorY - 10;
 
   return (
@@ -62,6 +64,15 @@ export const SelectionPopover: React.FC<SelectionPopoverProps> = ({
       >
         <MessageSquarePlus size={14} />
         批注
+      </button>
+
+      <button
+        className="btn btn-ghost btn-sm"
+        title="仅翻译选中的词句（结果停靠在文档侧边，节省 Token）"
+        onClick={onTranslate}
+      >
+        <Languages size={14} />
+        翻译
       </button>
 
       <button

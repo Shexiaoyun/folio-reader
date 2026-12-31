@@ -8,12 +8,16 @@ import type {
   AppSettings,
   BookIndexEntry,
   BookRecord,
+  PageTranslation,
   RealtimeEventPayload,
+  SelectionTranslation,
   TriliumSettings,
 } from '../shared/types';
 import {
   addOrGetBook,
   deleteAnnotation,
+  deletePageTranslation,
+  getBookTranslations,
   getDataDir,
   getDefaultDataDir,
   getSettings,
@@ -23,12 +27,19 @@ import {
   removeBook,
   saveAnnotations,
   saveChats,
+  savePageTranslation,
+  saveSelectionTranslations,
   saveSettings,
   setDataDir,
   updateBook,
   upsertAnnotation,
 } from './storage';
-import { abortAiStream, fetchAvailableModels, streamAiExplanation } from './ai-service';
+import {
+  abortAiStream,
+  fetchAvailableModels,
+  streamAiExplanation,
+  translateContent,
+} from './ai-service';
 import { buildTextEntriesFromRaw, setBookIndex } from './book-index';
 import {
   abortAllTts,
@@ -303,6 +314,39 @@ function registerIpcHandlers(): void {
   ipcMain.handle('chats:list', (_event, bookId: string) => listChats(bookId));
   ipcMain.handle('chats:save', (_event, bookId: string, messages: AiChatMessage[]) =>
     saveChats(bookId, messages)
+  );
+
+  ipcMain.handle('translations:get', (_event, bookId: string) =>
+    getBookTranslations(bookId)
+  );
+  ipcMain.handle(
+    'translations:save-page',
+    (_event, bookId: string, entry: PageTranslation) =>
+      savePageTranslation(bookId, entry)
+  );
+  ipcMain.handle('translations:delete-page', (_event, bookId: string, key: string) =>
+    deletePageTranslation(bookId, key)
+  );
+  ipcMain.handle(
+    'translations:save-selections',
+    (_event, bookId: string, list: SelectionTranslation[]) =>
+      saveSelectionTranslations(bookId, list)
+  );
+  ipcMain.handle(
+    'ai:translate',
+    async (
+      _event,
+      payload: {
+        text?: string;
+        imageDataUrl?: string;
+        targetLang: string;
+        mode: 'page' | 'selection';
+        bookTitle?: string;
+      }
+    ) => {
+      const settings = await getSettings();
+      return translateContent(settings.ai, payload);
+    }
   );
 
   ipcMain.handle(

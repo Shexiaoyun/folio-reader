@@ -51,6 +51,7 @@ export interface DocumentPaneHandle {
   jumpToAnnotation: (ann: Annotation) => void;
   jumpToTocItem: (item: TocItem) => void;
   getCurrentText: (pageNum?: number) => Promise<string>;
+  getPageImageDataUrl: (pageNum?: number) => Promise<string>;
   buildBookIndex: () => Promise<BookIndexEntry[]>;
   getSnapshot: () => PaneSnapshot | null;
 }
@@ -277,6 +278,10 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             return textRef.current.getCurrentSectionText();
           }
           return '';
+        },
+        getPageImageDataUrl: async (pageNum?: number) => {
+          if (!activeBook || activeBook.format !== 'pdf' || !pdfRef.current) return '';
+          return pdfRef.current.getPageImageDataUrl(pageNum ?? currentState.page);
         },
         buildBookIndex: async () => {
           if (!activeBook) return [];

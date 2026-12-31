@@ -8,9 +8,11 @@ import {
   Columns2,
   FolderOpen,
   Hand,
+  Languages,
   List,
   Minus,
   Moon,
+  MoveHorizontal,
   NotebookPen,
   PanelRightClose,
   PanelRightOpen,
@@ -23,6 +25,8 @@ import {
   X,
   ZoomIn,
   ZoomOut,
+  Copy,
+  Loader2,
 } from 'lucide-react';
 import type {
   AiChatMessage,
@@ -30,9 +34,12 @@ import type {
   AnnotationStyle,
   AppSettings,
   BookRecord,
+  BookTranslations,
   HighlightColor,
+  PageTranslation,
   ReaderTheme,
   SelectionPayload,
+  SelectionTranslation,
   TocItem,
 } from '../../shared/types';
 import { getFormatBadge, uid } from '../utils';
@@ -46,13 +53,14 @@ import {
 import { SelectionPopover } from './SelectionPopover';
 import { NotesPanel } from './NotesPanel';
 import { AiPanel } from './AiPanel';
+import { TranslationPanel } from './TranslationPanel';
 import { ScreenshotOverlay } from './ScreenshotOverlay';
 import { TtsPlaybackQueue } from '../voice/tts-queue';
 import { extractCompleteSentences } from '../voice/speech-text';
 import { ContinuousVadSession, VoiceRecorder } from '../voice/audio-recorder';
 import { RealtimeAudioBridge } from '../voice/realtime-audio';
 
-type SidebarTab = 'notes' | 'ai' | 'toc';
+type SidebarTab = 'notes' | 'ai' | 'translate' | 'toc';
 
 interface ReaderViewProps {
   book: BookRecord;
@@ -102,6 +110,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     () => new Map()
   );
   const [chatsByBook, setChatsByBook] = useState<Map<string, AiChatMessage[]>>(() => new Map());
+  const [translationsByBook, setTranslationsByBook] = useState<Map<string, BookTranslations>>(
+    () => new Map()
+  );
+  const [translatingPageKey, setTranslatingPageKey] = useState<string | null>(null);
   const [undoByBook, setUndoByBook] = useState<
     Record<string, Array<{ label: string; before: Annotation[]; after: Annotation[] }>>
   >({});
@@ -191,6 +203,27 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const activeAnnotations = annotationsByBook.get(activeBook.id) ?? [];
   const activeMessages = chatsByBook.get(activeBook.id) ?? [];
+  const activeTranslations: BookTranslations = translationsByBook.get(activeBook.id) ?? {
+    pages: {},
+    selections: [],
+  };
+  const currentPageKey =
+    activeBook.format === 'pdf'
+      ? `p:${activePage}`
+      : `sec:${activeBook.currentCfi || 'current'}`;
+  const currentPageLabel =
+    activeBook.format === 'pdf' ? `第 ${activePage} 页` : '当前章节';
+  const activePageTranslation: PageTranslation | null =
+    activeTranslations.pages[currentPageKey] ?? null;
+  const cachedPageTranslations = useMemo(() => {
+    return Object.values(activeTranslations.pages).sort((a, b) => {
+      if (a.page && b.page) return a.page - b.page;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+  }, [activeTranslations.pages]);
+  const leftSelections = activeTranslations.selections.filter((s) => s.side === 'left');
+  const rightSelections = activeTranslations.selections.filter((s) => s.side !== 'left');
+  const targetLang = settings.translationTargetLang?.trim() || '简体中文';
   const activeUndoStack = undoByBook[activeBook.id] ?? [];
   const activeRedoStack = redoByBook[activeBook.id] ?? [];
   const annotationsByBookRef = useRef(annotationsByBook);
@@ -228,6 +261,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         setChatsByBook((prev) => {
           const next = new Map(prev);
           next.set(bookId, list);
+          return next;
+        });
+      })
+      .catch(console.error);
+
+    window.folioAPI
+      .getBookTranslations(bookId)
+      .then((data) => {
+        if (!mountedRef.current) return;
+        setTranslationsByBook((prev) => {
+          const next = new Map(prev);
+          next.set(bookId, data);
           return next;
         });
       })
@@ -419,6 +464,180 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     onToast(`正在朗读${label}（已自动分句并预取下一句）`, 'info');
     ttsQueueRef.current?.speakImmediate(text, 'current-page');
   }, [speakingMessageId, activeGroupId, activePage, activeBook.format, onToast]);
+
+  const handleTranslatePage = useCallback(
+    async (forceRefresh = false) => {
+      setSidebarOpen(true);
+      setActiveTab('translate');
+
+      const existing = activeTranslations.pages[currentPageKey];
+      if (existing && !forceRefresh) {
+        return;
+      }
+
+      const pane = paneRefs.current.get(activeGroupId);
+      if (!pane) return;
+
+      setTranslatingPageKey(currentPageKey);
+      try {
+        const text = (await pane.getCurrentText(activePage))?.trim() ?? '';
+        let sourceMode: 'text' | 'image' = 'text';
+        let imageDataUrl = '';
+
+        if (activeBook.format === 'pdf' && text.length < 15) {
+          sourceMode = 'image';
+          onToast('检测到图片/扫描页，正在通过视觉模型翻译整页…', 'info');
+          imageDataUrl = await pane.getPageImageDataUrl(activePage);
+          if (!imageDataUrl) {
+            onToast('无法截取当前 PDF 页面图像，请重试', 'error');
+            return;
+          }
+        } else if (!text) {
+          onToast('当前页没有可翻译的内容', 'info');
+          return;
+        }
+
+        const res = await window.folioAPI.translateContent({
+          text: sourceMode === 'text' ? text : undefined,
+          imageDataUrl: sourceMode === 'image' ? imageDataUrl : undefined,
+          targetLang,
+          mode: 'page',
+          bookTitle: activeBook.title,
+        });
+
+        if (!res.ok || !res.text) {
+          onToast(res.error || '整页翻译失败', 'error');
+          return;
+        }
+
+        const entry: PageTranslation = {
+          key: currentPageKey,
+          label: currentPageLabel,
+          page: activeBook.format === 'pdf' ? activePage : undefined,
+          sourceMode,
+          translatedText: res.text,
+          targetLang,
+          model: settings.ai.model,
+          updatedAt: new Date().toISOString(),
+        };
+        const updated = await window.folioAPI.savePageTranslation(activeBook.id, entry);
+        setTranslationsByBook((prev) => new Map(prev).set(activeBook.id, updated));
+        onToast(`已完成${currentPageLabel}翻译并持久化保存到本地`, 'success');
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : String(err), 'error');
+      } finally {
+        setTranslatingPageKey(null);
+      }
+    },
+    [
+      activeTranslations.pages,
+      currentPageKey,
+      currentPageLabel,
+      activeGroupId,
+      activePage,
+      activeBook.id,
+      activeBook.format,
+      activeBook.title,
+      targetLang,
+      settings.ai.model,
+      onToast,
+    ]
+  );
+
+  const handleDeletePageTranslation = useCallback(
+    async (key: string) => {
+      const updated = await window.folioAPI.deletePageTranslation(activeBook.id, key);
+      setTranslationsByBook((prev) => new Map(prev).set(activeBook.id, updated));
+      onToast('已删除该页译文缓存', 'info');
+    },
+    [activeBook.id, onToast]
+  );
+
+  const handleTranslateSelection = useCallback(
+    async (bookId: string, payload: SelectionPayload) => {
+      setSelection(null);
+      window.getSelection()?.removeAllRanges();
+      const id = uid();
+      const preferredSide: 'left' | 'right' =
+        payload.anchorX > window.innerWidth * 0.58 ? 'left' : 'right';
+      const placeholder: SelectionTranslation = {
+        id,
+        quote: payload.text,
+        translatedText: '',
+        locationLabel: payload.location.label,
+        page: payload.location.page,
+        targetLang,
+        side: preferredSide,
+        createdAt: new Date().toISOString(),
+        isLoading: true,
+      };
+
+      setTranslationsByBook((prev) => {
+        const cur = prev.get(bookId) ?? { pages: {}, selections: [] };
+        return new Map(prev).set(bookId, {
+          ...cur,
+          selections: [placeholder, ...cur.selections],
+        });
+      });
+
+      const bookTitle = booksById.get(bookId)?.title;
+      const res = await window.folioAPI.translateContent({
+        text: payload.text,
+        targetLang,
+        mode: 'selection',
+        bookTitle,
+      });
+
+      setTranslationsByBook((prev) => {
+        const cur = prev.get(bookId) ?? { pages: {}, selections: [] };
+        const nextList = cur.selections.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                translatedText: res.ok && res.text ? res.text : '',
+                isLoading: false,
+                error: res.ok ? undefined : res.error || '翻译失败',
+              }
+            : item
+        );
+        if (res.ok) {
+          window.folioAPI.saveSelectionTranslations(bookId, nextList).catch(() => {});
+        }
+        return new Map(prev).set(bookId, { ...cur, selections: nextList });
+      });
+    },
+    [booksById, targetLang]
+  );
+
+  const handleFlipSelectionTranslation = useCallback(
+    (id: string) => {
+      setTranslationsByBook((prev) => {
+        const cur = prev.get(activeBook.id);
+        if (!cur) return prev;
+        const nextList = cur.selections.map((item) =>
+          item.id === id
+            ? { ...item, side: (item.side === 'left' ? 'right' : 'left') as 'left' | 'right' }
+            : item
+        );
+        window.folioAPI.saveSelectionTranslations(activeBook.id, nextList).catch(() => {});
+        return new Map(prev).set(activeBook.id, { ...cur, selections: nextList });
+      });
+    },
+    [activeBook.id]
+  );
+
+  const handleDismissSelectionTranslation = useCallback(
+    (id: string) => {
+      setTranslationsByBook((prev) => {
+        const cur = prev.get(activeBook.id);
+        if (!cur) return prev;
+        const nextList = cur.selections.filter((item) => item.id !== id);
+        window.folioAPI.saveSelectionTranslations(activeBook.id, nextList).catch(() => {});
+        return new Map(prev).set(activeBook.id, { ...cur, selections: nextList });
+      });
+    },
+    [activeBook.id]
+  );
 
   // Listen for Stage 3 Realtime WebSocket events
   useEffect(() => {
@@ -1540,6 +1759,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             </button>
           )}
           <button
+            className={`btn btn-ghost btn-sm ${activePageTranslation ? 'active' : ''}`}
+            title="整页翻译并持久化保存到本地（图片/扫描 PDF 自动使用视觉模型）"
+            onClick={() => handleTranslatePage(false).catch(() => {})}
+          >
+            {translatingPageKey === currentPageKey ? (
+              <Loader2 size={13} className="spin" />
+            ) : (
+              <Languages size={14} />
+            )}
+            {activePageTranslation ? '查看译文' : '整页翻译'}
+          </button>
+          <button
             className={`btn btn-ghost btn-sm ${speakingMessageId === 'current-page' ? 'active' : ''}`}
             title={
               speakingMessageId === 'current-page'
@@ -1664,6 +1895,119 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               />
             </React.Fragment>
           ))}
+
+          {/* Side marginalia cards for selection translations (left / right edges of document) */}
+          {leftSelections.length > 0 && (
+            <div className="translation-margin left">
+              {leftSelections.map((item) => (
+                <div key={item.id} className="margin-translation-card">
+                  <div className="margin-translation-header">
+                    <span>{item.locationLabel || (item.page ? `第 ${item.page} 页` : '划选译文')}</span>
+                    <div style={{ display: 'flex', gap: 2 }}>
+                      <button
+                        className="btn btn-ghost btn-icon btn-sm"
+                        style={{ width: 22, height: 22 }}
+                        title="移到右侧"
+                        onClick={() => handleFlipSelectionTranslation(item.id)}
+                      >
+                        <MoveHorizontal size={12} />
+                      </button>
+                      {item.translatedText && (
+                        <button
+                          className="btn btn-ghost btn-icon btn-sm"
+                          style={{ width: 22, height: 22 }}
+                          title="复制译文"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(item.translatedText).catch(() => {});
+                            onToast('已复制译文', 'success');
+                          }}
+                        >
+                          <Copy size={11} />
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-ghost btn-icon btn-sm"
+                        style={{ width: 22, height: 22 }}
+                        title="关闭"
+                        onClick={() => handleDismissSelectionTranslation(item.id)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="margin-translation-quote">{item.quote}</div>
+                  {item.isLoading ? (
+                    <div className="margin-translation-body" style={{ color: 'var(--text-subtle)' }}>
+                      <Loader2 size={12} className="spin" style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      翻译中…
+                    </div>
+                  ) : item.error ? (
+                    <div className="margin-translation-body" style={{ color: 'var(--danger)' }}>
+                      {item.error}
+                    </div>
+                  ) : (
+                    <div className="margin-translation-body">{item.translatedText}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {rightSelections.length > 0 && (
+            <div className="translation-margin right">
+              {rightSelections.map((item) => (
+                <div key={item.id} className="margin-translation-card">
+                  <div className="margin-translation-header">
+                    <span>{item.locationLabel || (item.page ? `第 ${item.page} 页` : '划选译文')}</span>
+                    <div style={{ display: 'flex', gap: 2 }}>
+                      <button
+                        className="btn btn-ghost btn-icon btn-sm"
+                        style={{ width: 22, height: 22 }}
+                        title="移到左侧"
+                        onClick={() => handleFlipSelectionTranslation(item.id)}
+                      >
+                        <MoveHorizontal size={12} />
+                      </button>
+                      {item.translatedText && (
+                        <button
+                          className="btn btn-ghost btn-icon btn-sm"
+                          style={{ width: 22, height: 22 }}
+                          title="复制译文"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(item.translatedText).catch(() => {});
+                            onToast('已复制译文', 'success');
+                          }}
+                        >
+                          <Copy size={11} />
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-ghost btn-icon btn-sm"
+                        style={{ width: 22, height: 22 }}
+                        title="关闭"
+                        onClick={() => handleDismissSelectionTranslation(item.id)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="margin-translation-quote">{item.quote}</div>
+                  {item.isLoading ? (
+                    <div className="margin-translation-body" style={{ color: 'var(--text-subtle)' }}>
+                      <Loader2 size={12} className="spin" style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                      翻译中…
+                    </div>
+                  ) : item.error ? (
+                    <div className="margin-translation-body" style={{ color: 'var(--danger)' }}>
+                      {item.error}
+                    </div>
+                  ) : (
+                    <div className="margin-translation-body">{item.translatedText}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {sidebarOpen && (
@@ -1687,6 +2031,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 >
                   <Sparkles size={14} />
                   AI 助手
+                </button>
+                <button
+                  className={`sidebar-tab ${activeTab === 'translate' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('translate')}
+                >
+                  <Languages size={14} />
+                  译文
+                  {cachedPageTranslations.length > 0 && (
+                    <span className="sidebar-badge">{cachedPageTranslations.length}</span>
+                  )}
                 </button>
                 <button
                   className={`sidebar-tab ${activeTab === 'notes' ? 'active' : ''}`}
@@ -1751,6 +2105,33 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   onToggleRealtime={handleToggleRealtime}
                   onSpeakMessage={(msg) => ttsQueueRef.current?.speakImmediate(msg.content, msg.id)}
                   onStopSpeaking={() => ttsQueueRef.current?.stop()}
+                />
+              )}
+
+              {activeTab === 'translate' && (
+                <TranslationPanel
+                  currentPageKey={currentPageKey}
+                  currentLabel={currentPageLabel}
+                  targetLang={targetLang}
+                  entry={activePageTranslation}
+                  allEntries={cachedPageTranslations}
+                  isTranslating={translatingPageKey === currentPageKey}
+                  isSpeaking={speakingMessageId === `trans:${currentPageKey}`}
+                  onTranslatePage={(force) => handleTranslatePage(force).catch(() => {})}
+                  onDeletePage={(key) => handleDeletePageTranslation(key).catch(() => {})}
+                  onJumpToPage={(entry) => {
+                    if (entry.page && activeBook.format === 'pdf') {
+                      paneRefs.current.get(activeGroupId)?.goToPage(entry.page);
+                    }
+                  }}
+                  onSpeakTranslation={(text) =>
+                    ttsQueueRef.current?.speakImmediate(text, `trans:${currentPageKey}`)
+                  }
+                  onStopSpeaking={() => ttsQueueRef.current?.stop()}
+                  onCopyTranslation={(text) => {
+                    navigator.clipboard?.writeText(text).catch(() => {});
+                    onToast('已复制整页译文', 'success');
+                  }}
                 />
               )}
 
@@ -1824,6 +2205,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           onAddNote={(color) => {
             setNoteModal({ bookId: selection.bookId, selection: selection.payload, color, note: '' });
             setSelection(null);
+          }}
+          onTranslate={() => {
+            handleTranslateSelection(selection.bookId, selection.payload).catch((err) =>
+              onToast(err instanceof Error ? err.message : String(err), 'error')
+            );
           }}
           onAskAi={handleAskAiFromSelection}
           onSendTrilium={async () => {

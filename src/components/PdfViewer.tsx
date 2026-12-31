@@ -38,6 +38,7 @@ class IpcStandardFontDataFactory {
 export interface PdfViewerHandle {
   scrollToPage: (pageNumber: number, behavior?: ScrollBehavior) => void;
   getPageText: (pageNumber: number) => Promise<string>;
+  getPageImageDataUrl: (pageNumber: number) => Promise<string>;
   buildBookIndex: () => Promise<BookIndexEntry[]>;
 }
 
@@ -431,10 +432,36 @@ export const PdfViewer = React.forwardRef<PdfViewerHandle, PdfViewerProps>(
       return entries;
     }, [pdfDoc]);
 
+    const getPageImageDataUrl = useCallback(
+      async (pageNum: number): Promise<string> => {
+        if (!pdfDoc) return '';
+        const safe = Math.max(1, Math.min(pdfDoc.numPages, pageNum));
+        try {
+          const p = await pdfDoc.getPage(safe);
+          const rawVp = p.getViewport({ scale: 1 });
+          const maxSide = Math.max(rawVp.width, rawVp.height, 1);
+          const scale = Math.min(2.0, 1400 / maxSide);
+          const viewport = p.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(viewport.width));
+          canvas.height = Math.max(1, Math.floor(viewport.height));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return '';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await p.render({ canvasContext: ctx, viewport }).promise;
+          return canvas.toDataURL('image/jpeg', 0.85);
+        } catch {
+          return '';
+        }
+      },
+      [pdfDoc]
+    );
+
     useImperativeHandle(
       ref,
-      () => ({ scrollToPage, getPageText, buildBookIndex }),
-      [scrollToPage, getPageText, buildBookIndex]
+      () => ({ scrollToPage, getPageText, getPageImageDataUrl, buildBookIndex }),
+      [scrollToPage, getPageText, getPageImageDataUrl, buildBookIndex]
     );
 
     const annotationsByPage = useMemo(() => {

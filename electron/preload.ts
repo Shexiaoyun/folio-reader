@@ -7,7 +7,10 @@ import type {
   AppSettings,
   BookIndexEntry,
   BookRecord,
+  BookTranslations,
+  PageTranslation,
   RealtimeEventPayload,
+  SelectionTranslation,
   TriliumPushResult,
   TriliumSettings,
   TriliumTestResult,
@@ -49,6 +52,20 @@ export interface FolioAPI {
   openStorageDir: () => Promise<string>;
   listChats: (bookId: string) => Promise<AiChatMessage[]>;
   saveChats: (bookId: string, messages: AiChatMessage[]) => Promise<void>;
+  getBookTranslations: (bookId: string) => Promise<BookTranslations>;
+  savePageTranslation: (bookId: string, entry: PageTranslation) => Promise<BookTranslations>;
+  deletePageTranslation: (bookId: string, key: string) => Promise<BookTranslations>;
+  saveSelectionTranslations: (
+    bookId: string,
+    list: SelectionTranslation[]
+  ) => Promise<BookTranslations>;
+  translateContent: (payload: {
+    text?: string;
+    imageDataUrl?: string;
+    targetLang: string;
+    mode: 'page' | 'selection';
+    bookTitle?: string;
+  }) => Promise<{ ok: boolean; text?: string; error?: string }>;
   setBookIndex: (
     bookId: string,
     title: string,
@@ -195,6 +212,14 @@ const api: FolioAPI = {
   openStorageDir: () => ipcRenderer.invoke('storage:open-dir'),
   listChats: (bookId) => ipcRenderer.invoke('chats:list', bookId),
   saveChats: (bookId, messages) => ipcRenderer.invoke('chats:save', bookId, messages),
+  getBookTranslations: (bookId) => ipcRenderer.invoke('translations:get', bookId),
+  savePageTranslation: (bookId, entry) =>
+    ipcRenderer.invoke('translations:save-page', bookId, entry),
+  deletePageTranslation: (bookId, key) =>
+    ipcRenderer.invoke('translations:delete-page', bookId, key),
+  saveSelectionTranslations: (bookId, list) =>
+    ipcRenderer.invoke('translations:save-selections', bookId, list),
+  translateContent: (payload) => ipcRenderer.invoke('ai:translate', payload),
   setBookIndex: (bookId, title, entries) =>
     ipcRenderer.invoke('books:set-index', bookId, title, entries),
   indexRawBookText: (bookId, title, rawText) =>

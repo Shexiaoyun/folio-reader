@@ -651,3 +651,99 @@ export async function streamAiExplanation(
     activeControllers.delete(req.requestId);
   }
 }
+
+export async function translateContent(
+  settings: AiSettings,
+  payload: {
+    text?: string;
+    imageDataUrl?: string;
+    targetLang: string;
+    mode: 'page' | 'selection';
+    bookTitle?: string;
+  }
+): Promise<{ ok: boolean; text?: string; error?: string }> {
+  let endpoint: string;
+  try {
+    endpoint = normalizeChatEndpoint(settings.baseUrl);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
+  const targetLang = payload.targetLang.trim() || '简体中文';
+  const hasImage = Boolean(payload.imageDataUrl);
+  const rawText = (payload.text ?? '').trim();
+  if (!hasImage && !rawText) {
+    return { ok: false, error: '没有可翻译的内容。' };
+  }
+
+  const sysPrompt =
+    payload.mode === 'page'
+      ? `你是专业的书籍翻译助手。请将用户提供的${hasImage ? '页面图片中的全部正文内容' : '文本'}忠实、流畅地翻译成${targetLang}。保持原有段落结构与标题层级，直接输出译文，不要添加解释、寒暄或多余说明。`
+      : `你是精准的阅读翻译助手。请将用户选中的词句或段落准确、自然地翻译成${targetLang}。直接输出译文，不要添加多余寒暄。`;
+
+  const userContent: ChatApiMessage['content'] = hasImage
+    ? [
+        {
+          type: 'text',
+          text: `请识别并完整翻译这页书籍图片中的所有正文内容为${targetLang}（${payload.bookTitle ? `书名：《${payload.bookTitle}》` : ''}保持分段）。`,
+        },
+        {
+          type: 'image_url',
+          image_url: { url: payload.imageDataUrl! },
+        },
+      ]
+    : rawText.slice(0, 12000);
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (settings.apiKey.trim()) {
+    headers.Authorization = `Bearer ${settings.apiKey.trim()}`;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: settings.model.trim() || 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: sysPrompt },
+          { role: 'user', content: userContent },
+        ],
+        temperature: 0.2,
+        stream: false,
+      }),
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (hasImage && (res.status === 400 || res.status === 422)) {
+        return {
+          ok: false,
+          error: `图片翻译失败 (${res.status})：当前模型「${settings.model}」可能不支持图片输入，请在设置中切换到支持视觉的模型（如 gpt-4o-mini / gemini-2.5-flash / Qwen2.5-VL）。`,
+        };
+      }
+      return {
+        ok: false,
+        error: `翻译接口错误 (${res.status}): ${errText.slice(0, 320) || res.statusText}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      error?: { message?: string };
+    };
+    if (json.error?.message) return { ok: false, error: json.error.message };
+    const text = (json.choices?.[0]?.message?.content ?? '').trim();
+    if (!text) return { ok: false, error: '接口返回了空的译文。' };
+    return { ok: true, text };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

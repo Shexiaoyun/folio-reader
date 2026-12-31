@@ -132,7 +132,37 @@ export interface AppSettings {
   fontSize: number;
   defaultPdfZoom: number;
   sidebarWidth: number;
+  translationTargetLang?: string;
   dataDir?: string;
+}
+
+export interface PageTranslation {
+  key: string; // PDF: "p:12", EPUB/TXT/MD: section key
+  label: string;
+  page?: number;
+  sourceMode: 'text' | 'image';
+  translatedText: string;
+  targetLang: string;
+  model: string;
+  updatedAt: string;
+}
+
+export interface SelectionTranslation {
+  id: string;
+  quote: string;
+  translatedText: string;
+  locationLabel?: string;
+  page?: number;
+  targetLang: string;
+  side: 'left' | 'right';
+  createdAt: string;
+  isLoading?: boolean;
+  error?: string;
+}
+
+export interface BookTranslations {
+  pages: Record<string, PageTranslation>;
+  selections: SelectionTranslation[];
 }
 
 export interface AiChatMessage {
@@ -267,4 +297,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 16,
   defaultPdfZoom: 1.0,
   sidebarWidth: 400,
+  translationTargetLang: '简体中文',
 };

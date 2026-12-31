@@ -841,6 +841,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }
                   />
                 </div>
+
+                <div className="form-field">
+                  <label className="form-label">默认翻译目标语言</label>
+                  <select
+                    className="select"
+                    value={draft.translationTargetLang ?? '简体中文'}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, translationTargetLang: e.target.value }))
+                    }
+                  >
+                    <option value="简体中文">简体中文</option>
+                    <option value="繁體中文">繁體中文</option>
+                    <option value="English">English</option>
+                    <option value="日本語">日本語</option>
+                    <option value="한국어">한국어</option>
+                    <option value="Français">Français</option>
+                    <option value="Deutsch">Deutsch</option>
+                  </select>
+                </div>
               </section>
             )}
 

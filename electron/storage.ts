@@ -8,7 +8,10 @@ import {
   AppSettings,
   BookFormat,
   BookRecord,
+  BookTranslations,
   DEFAULT_SETTINGS,
+  PageTranslation,
+  SelectionTranslation,
 } from '../shared/types';
 
 let cachedDataDir: string | null = null;
@@ -41,6 +44,10 @@ async function getChatsDir(): Promise<string> {
   return path.join(await getDataDir(), 'chats');
 }
 
+async function getTranslationsDir(): Promise<string> {
+  return path.join(await getDataDir(), 'translations');
+}
+
 async function getLibraryPath(): Promise<string> {
   return path.join(await getDataDir(), 'library.json');
 }
@@ -50,6 +57,7 @@ async function ensureDirs(): Promise<void> {
   await fs.mkdir(await getDataDir(), { recursive: true });
   await fs.mkdir(await getAnnotationsDir(), { recursive: true });
   await fs.mkdir(await getChatsDir(), { recursive: true });
+  await fs.mkdir(await getTranslationsDir(), { recursive: true });
 }
 
 async function readJson<T>(filePath: string, fallback: T): Promise<T> {
@@ -91,6 +99,7 @@ export async function getSettings(): Promise<AppSettings> {
     fontSize: saved.fontSize ?? DEFAULT_SETTINGS.fontSize,
     defaultPdfZoom: saved.defaultPdfZoom ?? DEFAULT_SETTINGS.defaultPdfZoom,
     sidebarWidth: saved.sidebarWidth ?? DEFAULT_SETTINGS.sidebarWidth,
+    translationTargetLang: saved.translationTargetLang ?? DEFAULT_SETTINGS.translationTargetLang,
     dataDir: saved.dataDir?.trim() ? path.resolve(saved.dataDir.trim()) : undefined,
   };
 }
@@ -111,6 +120,8 @@ export async function saveSettings(partial: Partial<AppSettings>): Promise<AppSe
     fontSize: partial.fontSize ?? current.fontSize,
     defaultPdfZoom: partial.defaultPdfZoom ?? current.defaultPdfZoom,
     sidebarWidth: partial.sidebarWidth ?? current.sidebarWidth,
+    translationTargetLang:
+      partial.translationTargetLang ?? current.translationTargetLang ?? DEFAULT_SETTINGS.translationTargetLang,
     dataDir: nextDataDir,
   };
   await writeJson(getSettingsPath(), merged);
@@ -144,7 +155,7 @@ export async function setDataDir(
       // no library.json yet
     }
 
-    for (const sub of ['annotations', 'chats']) {
+    for (const sub of ['annotations', 'chats', 'translations']) {
       const srcSub = path.join(oldDir, sub);
       const dstSub = path.join(targetDir, sub);
       await fs.mkdir(dstSub, { recursive: true });
@@ -268,4 +279,51 @@ export async function listChats(bookId: string): Promise<AiChatMessage[]> {
 export async function saveChats(bookId: string, messages: AiChatMessage[]): Promise<void> {
   const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
   await writeJson(path.join(await getChatsDir(), `${safeId}.json`), messages);
+}
+
+export async function getBookTranslations(bookId: string): Promise<BookTranslations> {
+  const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const data = await readJson<Partial<BookTranslations>>(
+    path.join(await getTranslationsDir(), `${safeId}.json`),
+    {}
+  );
+  return {
+    pages: data.pages && typeof data.pages === 'object' ? data.pages : {},
+    selections: Array.isArray(data.selections) ? data.selections : [],
+  };
+}
+
+async function writeBookTranslations(bookId: string, data: BookTranslations): Promise<void> {
+  const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '');
+  await writeJson(path.join(await getTranslationsDir(), `${safeId}.json`), data);
+}
+
+export async function savePageTranslation(
+  bookId: string,
+  entry: PageTranslation
+): Promise<BookTranslations> {
+  const current = await getBookTranslations(bookId);
+  current.pages[entry.key] = entry;
+  await writeBookTranslations(bookId, current);
+  return current;
+}
+
+export async function deletePageTranslation(
+  bookId: string,
+  key: string
+): Promise<BookTranslations> {
+  const current = await getBookTranslations(bookId);
+  delete current.pages[key];
+  await writeBookTranslations(bookId, current);
+  return current;
+}
+
+export async function saveSelectionTranslations(
+  bookId: string,
+  selections: SelectionTranslation[]
+): Promise<BookTranslations> {
+  const current = await getBookTranslations(bookId);
+  current.selections = selections.filter((s) => !s.isLoading && !s.error);
+  await writeBookTranslations(bookId, current);
+  return current;
 }
