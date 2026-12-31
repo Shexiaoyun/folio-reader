@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FolderOpen, Loader2, RotateCcw, Square, Volume2, X, XCircle } from 'lucide-react';
+import {
+  BookMarked,
+  CheckCircle2,
+  Cpu,
+  FolderOpen,
+  HardDrive,
+  Loader2,
+  Mic,
+  RotateCcw,
+  Server,
+  Square,
+  Volume2,
+  X,
+  XCircle,
+} from 'lucide-react';
 import type { AiAgentIntensity, AppSettings, TriliumTestResult, TtsEngine } from '../../shared/types';
 import { TtsPlaybackQueue } from '../voice/tts-queue';
 import { ModelComboBox } from './ModelComboBox';
@@ -10,6 +24,8 @@ interface SettingsModalProps {
   onDataDirChanged?: (newDir: string, migratedFiles: number) => void;
   onClose: () => void;
 }
+
+type SettingsTab = 'ai' | 'voice' | 'local' | 'trilium' | 'general';
 
 const INTENSITY_OPTIONS: Array<{
   value: AiAgentIntensity;
@@ -47,9 +63,9 @@ const STT_PRESETS = [
 const TTS_PRESETS = [
   { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'tts-1', voice: 'alloy' },
   { label: '硅基流动 CosyVoice', baseUrl: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/CosyVoice2-0.5B', voice: 'FunAudioLLM/CosyVoice2-0.5B:alex' },
-  { label: '本地 CosyVoice2 (声音克隆)', baseUrl: 'http://127.0.0.1:9880/v1', model: 'cosyvoice2', voice: '' },
-  { label: '本地 Kokoro (中文103音色)', baseUrl: 'http://127.0.0.1:8880/v1', model: 'kokoro', voice: 'zf_001' },
-  { label: '本地 Edge-TTS 兼容', baseUrl: 'http://127.0.0.1:5050/v1', model: 'tts-1', voice: 'zh-CN-XiaoxiaoNeural' },
+  { label: '本地 CosyVoice2', baseUrl: 'http://127.0.0.1:9880/v1', model: 'cosyvoice2', voice: '' },
+  { label: '本地 Kokoro', baseUrl: 'http://127.0.0.1:8880/v1', model: 'kokoro', voice: 'zf_001' },
+  { label: '本地 Edge-TTS', baseUrl: 'http://127.0.0.1:5050/v1', model: 'tts-1', voice: 'zh-CN-XiaoxiaoNeural' },
 ];
 
 const FALLBACK_AI_MODELS = [
@@ -77,6 +93,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onDataDirChanged,
   onClose,
 }) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('ai');
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TriliumTestResult | null>(null);
@@ -86,6 +103,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const didMountRef = React.useRef(false);
   const latestDraftRef = React.useRef(draft);
   latestDraftRef.current = draft;
+
+  const previewQueueRef = React.useRef<TtsPlaybackQueue | null>(null);
+  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [previewMsg, setPreviewMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [storageInfo, setStorageInfo] = useState<{
+    dataDir: string;
+    defaultDir: string;
+    isCustom: boolean;
+  } | null>(null);
+  const [migrateOnMove, setMigrateOnMove] = useState(true);
+  const [storageMsg, setStorageMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [aiModels, setAiModels] = useState<string[]>(FALLBACK_AI_MODELS);
+  const [fetchingAiModels, setFetchingAiModels] = useState(false);
+  const [aiModelsMsg, setAiModelsMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [sttModels, setSttModels] = useState<string[]>([
+    'gpt-4o-mini-transcribe',
+    'whisper-1',
+    'FunAudioLLM/SenseVoiceSmall',
+    'whisper-large-v3-turbo',
+  ]);
+  const [fetchingSttModels, setFetchingSttModels] = useState(false);
+
+  const [ttsModels, setTtsModels] = useState<string[]>([
+    'tts-1',
+    'tts-1-hd',
+    'gpt-4o-mini-tts',
+    'FunAudioLLM/CosyVoice2-0.5B',
+    'kokoro',
+    'cosyvoice2',
+  ]);
+  const [fetchingTtsModels, setFetchingTtsModels] = useState(false);
+
+  const [aiOpenSignal, setAiOpenSignal] = useState(0);
+  const [sttOpenSignal, setSttOpenSignal] = useState(0);
+  const [ttsOpenSignal, setTtsOpenSignal] = useState(0);
+  const [voiceOpenSignal, setVoiceOpenSignal] = useState(0);
+
+  const [ttsVoices, setTtsVoices] = useState<Array<{ value: string; label: string }>>([
+    { value: 'zf_001', label: '中文女声 001 (默认推荐)' },
+    { value: 'zf_002', label: '中文女声 002' },
+    { value: 'zm_009', label: '中文男声 009 (推荐)' },
+    { value: 'af_maple', label: 'Maple (英文女声)' },
+    { value: 'alloy', label: 'alloy (OpenAI)' },
+  ]);
+
+  const [kokoroStatus, setKokoroStatus] = useState<{
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  } | null>(null);
+  const [kokoroBusy, setKokoroBusy] = useState(false);
+
+  const [sttStatus, setSttStatus] = useState<{
+    installed: boolean;
+    running: boolean;
+    url: string;
+    error?: string;
+  } | null>(null);
+  const [sttBusy, setSttBusy] = useState(false);
+
+  const [cosyStatus, setCosyStatus] = useState<{
+    installed: boolean;
+    running: boolean;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  } | null>(null);
+  const [cosyBusy, setCosyBusy] = useState(false);
+
+  const [refVoiceName, setRefVoiceName] = useState('');
+  const [refVoicePrompt, setRefVoicePrompt] = useState('');
+  const [refVoiceMsg, setRefVoiceMsg] = useState<string | null>(null);
+  const [systemVoices, setSystemVoices] = useState<Array<{ name: string; lang: string }>>([]);
+
+  const hasAnyLocalService = Boolean(
+    kokoroStatus?.installed || sttStatus?.installed || cosyStatus?.installed
+  );
+  const anyLocalRunning = Boolean(
+    kokoroStatus?.running || sttStatus?.running || cosyStatus?.running
+  );
 
   // Auto-save settings instantly whenever draft changes (debounced lightly for typing)
   useEffect(() => {
@@ -102,10 +206,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         .catch(() => setSaveState('saved'));
     }, 150);
   }, [draft, onSave]);
-
-  const previewQueueRef = React.useRef<TtsPlaybackQueue | null>(null);
-  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'playing'>('idle');
-  const [previewMsg, setPreviewMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const stopPreview = () => {
     previewQueueRef.current?.stop();
@@ -129,150 +229,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     onClose();
   };
-
-  const formatPreviewError = (err: Error, voice: AppSettings['voice']): string => {
-    const raw = err.message || String(err);
-    const baseUrl = voice.ttsReuseAiConfig ? latestDraftRef.current.ai.baseUrl : voice.ttsBaseUrl;
-    if (raw.includes('fetch failed') || raw.includes('ECONNREFUSED')) {
-      if (baseUrl.includes(':9880')) {
-        return '无法连接本地 CosyVoice2 (127.0.0.1:9880)，请先点击上方「本地 CosyVoice2 → 启动」。';
-      }
-      if (baseUrl.includes(':8880')) {
-        return '无法连接本地 Kokoro (127.0.0.1:8880)，请先点击上方「本地 Kokoro → 启动」。';
-      }
-      return `无法连接 TTS 接口（${baseUrl || '未填写'}）：${raw}`;
-    }
-    if (baseUrl.includes(':8880') && /cosy/i.test(voice.ttsModel)) {
-      return `${raw}（检测到 TTS 地址是 Kokoro 端口 8880，但模型是 CosyVoice2，请点击预设「本地 CosyVoice2 (声音克隆)」切换为 9880）`;
-    }
-    return raw;
-  };
-
-  const handlePreviewVoice = async () => {
-    if (previewState !== 'idle') {
-      stopPreview();
-      setPreviewMsg(null);
-      return;
-    }
-
-    // Flush pending debounced auto-save so main process uses the exact latest voice config
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const current = latestDraftRef.current;
-    try {
-      await onSave(current);
-      setSaveState('saved');
-    } catch {
-      // continue and let IPC surface any error
-    }
-
-    const voice = current.voice;
-    const activeLabel =
-      voice.ttsEngine === 'system'
-        ? voice.ttsSystemVoice || '系统默认中文音色'
-        : voice.ttsVoice || '(未填写音色)';
-
-    setPreviewState('loading');
-    setPreviewMsg({
-      ok: true,
-      text:
-        voice.ttsEngine === 'api' && voice.ttsBaseUrl.includes(':9880')
-          ? `正在使用「${activeLabel}」合成（首次加载 CosyVoice2 模型可能需 10~20 秒）…`
-          : `正在使用「${activeLabel}」合成语音…`,
-    });
-
-    const q = new TtsPlaybackQueue(
-      () => latestDraftRef.current.voice,
-      (speakingId) => {
-        if (speakingId === null) {
-          setPreviewState('idle');
-        }
-      },
-      {
-        allowSystemFallback: false,
-        onPlaying: () => {
-          setPreviewState('playing');
-          setPreviewMsg({ ok: true, text: `正在试听（音色：${activeLabel}）` });
-        },
-        onError: (err) => {
-          setPreviewState('idle');
-          setPreviewMsg({ ok: false, text: formatPreviewError(err, latestDraftRef.current.voice) });
-        },
-      }
-    );
-    previewQueueRef.current = q;
-    q.speakImmediate('你好，我是 Folio Reader 的语音伴读助手，很高兴和你一起读书。', 'preview');
-  };
-  const [storageInfo, setStorageInfo] = useState<{
-    dataDir: string;
-    defaultDir: string;
-    isCustom: boolean;
-  } | null>(null);
-  const [migrateOnMove, setMigrateOnMove] = useState(true);
-  const [storageMsg, setStorageMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [aiModels, setAiModels] = useState<string[]>(FALLBACK_AI_MODELS);
-  const [fetchingAiModels, setFetchingAiModels] = useState(false);
-  const [aiModelsMsg, setAiModelsMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [sttModels, setSttModels] = useState<string[]>([
-    'gpt-4o-mini-transcribe',
-    'whisper-1',
-    'FunAudioLLM/SenseVoiceSmall',
-    'whisper-large-v3-turbo',
-  ]);
-  const [fetchingSttModels, setFetchingSttModels] = useState(false);
-  const [ttsModels, setTtsModels] = useState<string[]>([
-    'tts-1',
-    'tts-1-hd',
-    'gpt-4o-mini-tts',
-    'FunAudioLLM/CosyVoice2-0.5B',
-    'kokoro',
-  ]);
-  const [fetchingTtsModels, setFetchingTtsModels] = useState(false);
-  const [aiOpenSignal, setAiOpenSignal] = useState(0);
-  const [sttOpenSignal, setSttOpenSignal] = useState(0);
-  const [ttsOpenSignal, setTtsOpenSignal] = useState(0);
-  const [ttsVoices, setTtsVoices] = useState<Array<{ value: string; label: string }>>([
-    { value: 'zf_001', label: '中文女声 001 (默认推荐)' },
-    { value: 'zf_002', label: '中文女声 002' },
-    { value: 'zf_003', label: '中文女声 003' },
-    { value: 'zm_009', label: '中文男声 009 (推荐)' },
-    { value: 'zm_010', label: '中文男声 010' },
-    { value: 'af_maple', label: 'Maple (英文女声)' },
-    { value: 'af_sol', label: 'Sol (英文女声)' },
-    { value: 'alloy', label: 'alloy (OpenAI)' },
-  ]);
-  const [voiceOpenSignal, setVoiceOpenSignal] = useState(0);
-  const [kokoroStatus, setKokoroStatus] = useState<{
-    installed: boolean;
-    running: boolean;
-    managed: boolean;
-    serviceDir: string | null;
-    url: string;
-    voices: Array<{ id: string; name: string }>;
-    error?: string;
-  } | null>(null);
-  const [kokoroBusy, setKokoroBusy] = useState(false);
-  const [sttStatus, setSttStatus] = useState<{
-    installed: boolean;
-    running: boolean;
-    url: string;
-    error?: string;
-  } | null>(null);
-  const [sttBusy, setSttBusy] = useState(false);
-  const [cosyStatus, setCosyStatus] = useState<{
-    installed: boolean;
-    running: boolean;
-    url: string;
-    voices: Array<{ id: string; name: string }>;
-    error?: string;
-  } | null>(null);
-  const [cosyBusy, setCosyBusy] = useState(false);
-  const [refVoiceName, setRefVoiceName] = useState('');
-  const [refVoicePrompt, setRefVoicePrompt] = useState('');
-  const [refVoiceMsg, setRefVoiceMsg] = useState<string | null>(null);
-  const [systemVoices, setSystemVoices] = useState<Array<{ name: string; lang: string }>>([]);
 
   useEffect(() => {
     window.folioAPI.getOpenAtLogin().then(setOpenAtLogin).catch(() => {});
@@ -318,6 +274,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, []);
 
+  const formatPreviewError = (err: Error, voice: AppSettings['voice']): string => {
+    const raw = err.message || String(err);
+    const baseUrl = voice.ttsReuseAiConfig ? latestDraftRef.current.ai.baseUrl : voice.ttsBaseUrl;
+    if (raw.includes('fetch failed') || raw.includes('ECONNREFUSED')) {
+      if (baseUrl.includes(':9880')) {
+        return '无法连接本地 CosyVoice2 (127.0.0.1:9880)，请前往左侧「本地服务」启动。';
+      }
+      if (baseUrl.includes(':8880')) {
+        return '无法连接本地 Kokoro (127.0.0.1:8880)，请前往左侧「本地服务」启动。';
+      }
+      return `无法连接 TTS 接口（${baseUrl || '未填写'}）：${raw}`;
+    }
+    if (baseUrl.includes(':8880') && /cosy/i.test(voice.ttsModel)) {
+      return `${raw}（检测到地址为 Kokoro 端口 8880，但模型为 CosyVoice2，请点击预设「本地 CosyVoice2」切换）`;
+    }
+    return raw;
+  };
+
+  const handlePreviewVoice = async () => {
+    if (previewState !== 'idle') {
+      stopPreview();
+      setPreviewMsg(null);
+      return;
+    }
+
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const current = latestDraftRef.current;
+    try {
+      await onSave(current);
+      setSaveState('saved');
+    } catch {
+      // let IPC report any failure
+    }
+
+    const voice = current.voice;
+    const activeLabel =
+      voice.ttsEngine === 'system'
+        ? voice.ttsSystemVoice || '系统默认中文音色'
+        : voice.ttsVoice || '(未填写音色)';
+    const effectiveBaseUrl = voice.ttsReuseAiConfig ? current.ai.baseUrl : voice.ttsBaseUrl;
+
+    setPreviewState('loading');
+    setPreviewMsg({
+      ok: true,
+      text:
+        voice.ttsEngine === 'api' && effectiveBaseUrl.includes(':9880')
+          ? `正在使用「${activeLabel}」合成（首次加载 CosyVoice2 模型可能需 10~28 秒）…`
+          : `正在使用「${activeLabel}」合成语音…`,
+    });
+
+    const q = new TtsPlaybackQueue(
+      () => latestDraftRef.current.voice,
+      (speakingId) => {
+        if (speakingId === null) setPreviewState('idle');
+      },
+      {
+        allowSystemFallback: false,
+        onPlaying: () => {
+          setPreviewState('playing');
+          setPreviewMsg({ ok: true, text: `正在试听（音色：${activeLabel}）` });
+        },
+        onError: (err) => {
+          setPreviewState('idle');
+          setPreviewMsg({ ok: false, text: formatPreviewError(err, latestDraftRef.current.voice) });
+        },
+      }
+    );
+    previewQueueRef.current = q;
+    q.speakImmediate('你好，我是 Folio Reader 的语音伴读助手，很高兴和你一起读书。', 'preview');
+  };
+
   const handleFetchAiModels = async () => {
     setFetchingAiModels(true);
     setAiModelsMsg(null);
@@ -329,7 +359,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (res.ok && res.models.length > 0) {
         setAiModels(res.models);
         setAiOpenSignal((s) => s + 1);
-        setAiModelsMsg({ ok: true, text: `已实时获取 ${res.models.length} 个模型，已为你展开列表` });
+        setAiModelsMsg({ ok: true, text: `已实时获取 ${res.models.length} 个模型` });
       } else {
         setAiModels(FALLBACK_AI_MODELS);
         setAiOpenSignal((s) => s + 1);
@@ -349,9 +379,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const baseUrl = draft.voice.sttReuseAiConfig ? draft.ai.baseUrl : draft.voice.sttBaseUrl;
       const apiKey = draft.voice.sttReuseAiConfig ? draft.ai.apiKey : draft.voice.sttApiKey;
       const res = await window.folioAPI.listAiModels({ baseUrl, apiKey });
-      if (res.ok && res.models.length > 0) {
-        setSttModels(res.models);
-      }
+      if (res.ok && res.models.length > 0) setSttModels(res.models);
       setSttOpenSignal((s) => s + 1);
     } finally {
       setFetchingSttModels(false);
@@ -364,9 +392,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const baseUrl = draft.voice.ttsReuseAiConfig ? draft.ai.baseUrl : draft.voice.ttsBaseUrl;
       const apiKey = draft.voice.ttsReuseAiConfig ? draft.ai.apiKey : draft.voice.ttsApiKey;
       const res = await window.folioAPI.listAiModels({ baseUrl, apiKey });
-      if (res.ok && res.models.length > 0) {
-        setTtsModels(res.models);
-      }
+      if (res.ok && res.models.length > 0) setTtsModels(res.models);
       setTtsOpenSignal((s) => s + 1);
     } finally {
       setFetchingTtsModels(false);
@@ -390,7 +416,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ? await window.folioAPI.stopKokoro()
         : await window.folioAPI.startKokoro();
       setKokoroStatus(next);
-      if (next.voices.length > 0) {
+      if (next.voices.length > 0 && latestDraftRef.current.voice.ttsBaseUrl.includes(':8880')) {
         setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
       }
     } finally {
@@ -419,7 +445,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ? await window.folioAPI.stopLocalVoice('cosyvoice')
         : await window.folioAPI.startLocalVoice('cosyvoice');
       setCosyStatus(next);
-      if (next.voices.length > 0) {
+      if (next.voices.length > 0 && latestDraftRef.current.voice.ttsBaseUrl.includes(':9880')) {
         setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
       }
     } finally {
@@ -436,7 +462,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (res.ok && res.voiceId) {
       setRefVoiceName('');
       setRefVoicePrompt('');
-      setRefVoiceMsg(`已添加参考音色「${res.voiceId}」，并已切换为本地 CosyVoice2 (127.0.0.1:9880)`);
+      setRefVoiceMsg(`已添加参考音色「${res.voiceId}」，并已将 TTS 切换到本地 CosyVoice2`);
       setDraft((d) => ({
         ...d,
         voice: {
@@ -526,319 +552,734 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const navItems: Array<{
+    id: SettingsTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: boolean;
+  }> = [
+    { id: 'ai', label: 'AI 模型', icon: <Cpu size={15} /> },
+    { id: 'voice', label: '语音交流', icon: <Mic size={15} /> },
+    ...(hasAnyLocalService
+      ? [{ id: 'local' as const, label: '本地服务', icon: <Server size={15} />, badge: anyLocalRunning }]
+      : []),
+    { id: 'trilium', label: 'Trilium', icon: <BookMarked size={15} /> },
+    { id: 'general', label: '存储与启动', icon: <HardDrive size={15} /> },
+  ];
+
   return (
     <div className="modal-backdrop" onClick={handleClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>设置（AI 模型 &amp; Trilium Notes）</h3>
+          <h3>设置</h3>
           <button className="btn btn-ghost btn-icon" onClick={handleClose}>
             <X size={16} />
           </button>
         </div>
 
-        <div className="modal-body">
-          {/* AI Section */}
-          <section className="form-section">
-            <h4 className="form-section-title">
-              <span>AI 阅读解释模型（OpenAI 兼容接口）</span>
-            </h4>
-
-            <div className="preset-row">
-              {AI_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  className="preset-pill"
-                  onClick={() =>
-                    setDraft((d) => ({
-                      ...d,
-                      ai: { ...d.ai, baseUrl: p.baseUrl, model: p.model },
-                    }))
-                  }
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="form-field">
-              <label className="form-label">接口地址（Base URL）</label>
-              <input
-                className="input"
-                placeholder="https://api.openai.com/v1"
-                value={draft.ai.baseUrl}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, ai: { ...d.ai, baseUrl: e.target.value } }))
-                }
-              />
-            </div>
-
-            <div className="form-row">
-              <div className="form-field">
-                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>模型名称（Model）</span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ height: 22, padding: '0 6px', fontSize: 11 }}
-                    disabled={fetchingAiModels}
-                    onClick={handleFetchAiModels}
-                  >
-                    {fetchingAiModels && <Loader2 size={11} className="spin" />}
-                    拉取模型
-                  </button>
-                </label>
-                <ModelComboBox
-                  value={draft.ai.model}
-                  options={aiModels}
-                  placeholder="gpt-4o-mini / deepseek-chat"
-                  openSignal={aiOpenSignal}
-                  onChange={(nextModel) =>
-                    setDraft((d) => ({ ...d, ai: { ...d.ai, model: nextModel } }))
-                  }
-                />
-              </div>
-              <div className="form-field">
-                <label className="form-label">温度（Temperature）</label>
-                <input
-                  className="input"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="2"
-                  value={draft.ai.temperature}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      ai: { ...d.ai, temperature: parseFloat(e.target.value) || 0 },
-                    }))
-                  }
-                />
-              </div>
-            </div>
-            {aiModelsMsg && (
-              <span
-                className="form-hint"
-                style={{ color: aiModelsMsg.ok ? 'var(--success)' : 'var(--danger)' }}
+        <div className="settings-layout">
+          <nav className="settings-nav" aria-label="设置分类">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`settings-nav-item ${activeTab === item.id ? 'active' : ''}`}
+                onClick={() => setActiveTab(item.id)}
               >
-                {aiModelsMsg.text}
-              </span>
-            )}
+                {item.icon}
+                <span>{item.label}</span>
+                {item.badge && <span className="settings-nav-badge" title="有本地服务运行中" />}
+              </button>
+            ))}
+          </nav>
 
-            <div className="form-field">
-              <label className="form-label">API Key（本地 Ollama / LM Studio 可留空）</label>
-              <input
-                className="input"
-                type="password"
-                placeholder="sk-..."
-                value={draft.ai.apiKey}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, ai: { ...d.ai, apiKey: e.target.value } }))
-                }
-              />
-              <span className="form-hint">
-                API Key 仅保存在本机用户目录的 settings.json 中，请求由 Electron 主进程直连发出。
-              </span>
-            </div>
+          <div className="settings-content">
+            {/* AI Tab */}
+            {activeTab === 'ai' && (
+              <section className="form-section">
+                <h4 className="form-section-title">
+                  <span>AI 阅读解释模型（OpenAI 兼容接口）</span>
+                </h4>
 
-            <div className="form-field">
-              <label className="form-label">AI Agent 强度（上下文与检索深度）</label>
-              <div className="intensity-grid">
-                {INTENSITY_OPTIONS.map((opt) => {
-                  const selected = (draft.ai.agentIntensity ?? 'medium') === opt.value;
-                  return (
+                <div className="preset-row">
+                  {AI_PRESETS.map((p) => (
                     <button
-                      key={opt.value}
+                      key={p.label}
                       type="button"
-                      className={`intensity-card ${selected ? 'selected' : ''}`}
+                      className="preset-pill"
                       onClick={() =>
                         setDraft((d) => ({
                           ...d,
-                          ai: { ...d.ai, agentIntensity: opt.value },
+                          ai: { ...d.ai, baseUrl: p.baseUrl, model: p.model },
                         }))
                       }
                     >
-                      <div className="intensity-card-top">
-                        <span className="intensity-title">{opt.title}</span>
-                        <span className="intensity-badge">{opt.badge}</span>
-                      </div>
-                      <span className="intensity-desc">{opt.desc}</span>
+                      {p.label}
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="form-field">
-              <label className="form-label">系统提示词（System Prompt）</label>
-              <textarea
-                className="textarea"
-                rows={3}
-                value={draft.ai.systemPrompt}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, ai: { ...d.ai, systemPrompt: e.target.value } }))
-                }
-              />
-            </div>
-          </section>
-
-          {/* Voice Chat Section (STT / TTS / Realtime) */}
-          <section className="form-section">
-            <h4 className="form-section-title">
-              <span>语音交流（STT / TTS / 实时语音）</span>
-              <button
-                className="btn btn-sm"
-                type="button"
-                onClick={handlePreviewVoice}
-              >
-                {previewState === 'loading' ? (
-                  <Loader2 size={13} className="spin" />
-                ) : previewState === 'playing' ? (
-                  <Square size={12} />
-                ) : (
-                  <Volume2 size={13} />
-                )}
-                {previewState === 'loading'
-                  ? '合成中…'
-                  : previewState === 'playing'
-                  ? '停止试听'
-                  : '试听朗读'}
-              </button>
-            </h4>
-            {previewMsg && (
-              <div
-                style={{
-                  fontSize: 12,
-                  color: previewMsg.ok ? 'var(--text-muted)' : 'var(--danger)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                }}
-              >
-                {!previewMsg.ok && <XCircle size={14} />}
-                <span>{previewMsg.text}</span>
-              </div>
-            )}
-
-            <div className="form-row">
-              <div className="form-field">
-                <label className="form-label">朗读引擎（TTS）</label>
-                <select
-                  className="select"
-                  value={draft.voice.ttsEngine}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, ttsEngine: e.target.value as TtsEngine },
-                    }))
-                  }
-                >
-                  <option value="system">系统离线语音（免费 · 零延迟）</option>
-                  <option value="api">OpenAI 兼容 API（/audio/speech）</option>
-                </select>
-              </div>
-              <div className="form-field">
-                <label className="form-label">语速（{draft.voice.ttsRate.toFixed(2)}x）</label>
-                <input
-                  type="range"
-                  min="0.6"
-                  max="1.8"
-                  step="0.05"
-                  value={draft.voice.ttsRate}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, ttsRate: parseFloat(e.target.value) || 1.0 },
-                    }))
-                  }
-                />
-              </div>
-            </div>
-
-            {draft.voice.ttsEngine === 'system' && (
-              <div className="form-field">
-                <label className="form-label">系统已安装音色（Windows 离线语音）</label>
-                <select
-                  className="select"
-                  value={draft.voice.ttsSystemVoice ?? ''}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, ttsSystemVoice: e.target.value },
-                    }))
-                  }
-                >
-                  <option value="">自动选择中文音色（默认）</option>
-                  {systemVoices.map((v) => (
-                    <option key={`${v.name}-${v.lang}`} value={v.name}>
-                      {v.name} ({v.lang})
-                    </option>
                   ))}
-                </select>
-                <span className="form-hint">
-                  可在 Windows「设置 → 时间和语言 → 语音」中添加更多离线语音包；若想玩自定义克隆音色，切换到上方 API 模式接入本地 Kokoro-FastAPI / GPT-SoVITS / CosyVoice 服务即可。
-                </span>
-              </div>
-            )}
+                </div>
 
-            {draft.voice.ttsEngine === 'api' && (
-              <>
-                {/* Optional local TTS services (connect via HTTP; auto-start only if detected locally) */}
-                {kokoroStatus?.installed && (
-                  <div className="kokoro-status-box">
-                    <div className="kokoro-status-row">
-                      <span>
-                        <span className={`status-dot ${kokoroStatus.running ? 'ok' : ''}`} />
-                        本地 Kokoro：{kokoroStatus.running ? `运行中（${kokoroStatus.voices.length} 个音色）` : '已安装，未启动'}
-                      </span>
+                <div className="form-field">
+                  <label className="form-label">接口地址（Base URL）</label>
+                  <input
+                    className="input"
+                    placeholder="https://api.openai.com/v1"
+                    value={draft.ai.baseUrl}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, ai: { ...d.ai, baseUrl: e.target.value } }))
+                    }
+                  />
+                </div>
+
+                <div className="form-row">
+                  <div className="form-field">
+                    <label
+                      className="form-label"
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                    >
+                      <span>模型名称（Model）</span>
                       <button
                         type="button"
-                        className="btn btn-sm"
-                        disabled={kokoroBusy}
-                        onClick={handleToggleKokoro}
+                        className="btn btn-ghost btn-sm"
+                        style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                        disabled={fetchingAiModels}
+                        onClick={handleFetchAiModels}
                       >
-                        {kokoroBusy && <Loader2 size={12} className="spin" />}
-                        {kokoroStatus.running ? '停止' : '启动'}
+                        {fetchingAiModels && <Loader2 size={11} className="spin" />}
+                        拉取模型
                       </button>
+                    </label>
+                    <ModelComboBox
+                      value={draft.ai.model}
+                      options={aiModels}
+                      placeholder="gpt-4o-mini / deepseek-chat"
+                      openSignal={aiOpenSignal}
+                      onChange={(nextModel) =>
+                        setDraft((d) => ({ ...d, ai: { ...d.ai, model: nextModel } }))
+                      }
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">温度（Temperature）</label>
+                    <input
+                      className="input"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max="2"
+                      value={draft.ai.temperature}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          ai: { ...d.ai, temperature: parseFloat(e.target.value) || 0 },
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+                {aiModelsMsg && (
+                  <span
+                    className="form-hint"
+                    style={{ color: aiModelsMsg.ok ? 'var(--success)' : 'var(--danger)' }}
+                  >
+                    {aiModelsMsg.text}
+                  </span>
+                )}
+
+                <div className="form-field">
+                  <label className="form-label">API Key（本地 Ollama / LM Studio 可留空）</label>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="sk-..."
+                    value={draft.ai.apiKey}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, ai: { ...d.ai, apiKey: e.target.value } }))
+                    }
+                  />
+                  <span className="form-hint">
+                    API Key 仅保存在本机用户目录的 settings.json 中，请求由主进程直连发出。
+                  </span>
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label">AI Agent 强度（上下文与检索深度）</label>
+                  <div className="intensity-grid">
+                    {INTENSITY_OPTIONS.map((opt) => {
+                      const selected = (draft.ai.agentIntensity ?? 'medium') === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`intensity-card ${selected ? 'selected' : ''}`}
+                          onClick={() =>
+                            setDraft((d) => ({
+                              ...d,
+                              ai: { ...d.ai, agentIntensity: opt.value },
+                            }))
+                          }
+                        >
+                          <div className="intensity-card-top">
+                            <span className="intensity-title">{opt.title}</span>
+                            <span className="intensity-badge">{opt.badge}</span>
+                          </div>
+                          <span className="intensity-desc">{opt.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="form-field">
+                  <label className="form-label">系统提示词（System Prompt）</label>
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    value={draft.ai.systemPrompt}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, ai: { ...d.ai, systemPrompt: e.target.value } }))
+                    }
+                  />
+                </div>
+              </section>
+            )}
+
+            {/* Voice Tab — clean API configuration only (no embedded local service boxes) */}
+            {activeTab === 'voice' && (
+              <>
+                {/* TTS */}
+                <section className="form-section">
+                  <h4 className="form-section-title">
+                    <span>语音朗读（TTS）</span>
+                    <button
+                      className="btn btn-sm"
+                      type="button"
+                      onClick={handlePreviewVoice}
+                    >
+                      {previewState === 'loading' ? (
+                        <Loader2 size={13} className="spin" />
+                      ) : previewState === 'playing' ? (
+                        <Square size={12} />
+                      ) : (
+                        <Volume2 size={13} />
+                      )}
+                      {previewState === 'loading'
+                        ? '合成中…'
+                        : previewState === 'playing'
+                        ? '停止试听'
+                        : '试听朗读'}
+                    </button>
+                  </h4>
+
+                  {previewMsg && (
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: previewMsg.ok ? 'var(--text-muted)' : 'var(--danger)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      {!previewMsg.ok && <XCircle size={14} />}
+                      <span>{previewMsg.text}</span>
                     </div>
-                    <label className="checkbox-row" style={{ fontSize: 12 }}>
-                      <input
-                        type="checkbox"
-                        checked={draft.voice.autoStartKokoro}
+                  )}
+
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label className="form-label">朗读引擎</label>
+                      <select
+                        className="select"
+                        value={draft.voice.ttsEngine}
                         onChange={(e) =>
                           setDraft((d) => ({
                             ...d,
-                            voice: { ...d.voice, autoStartKokoro: e.target.checked },
+                            voice: { ...d.voice, ttsEngine: e.target.value as TtsEngine },
+                          }))
+                        }
+                      >
+                        <option value="system">系统离线语音（免费 · 零延迟）</option>
+                        <option value="api">OpenAI 兼容 API（/audio/speech）</option>
+                      </select>
+                    </div>
+                    <div className="form-field">
+                      <label className="form-label">语速（{draft.voice.ttsRate.toFixed(2)}x）</label>
+                      <input
+                        type="range"
+                        min="0.6"
+                        max="1.8"
+                        step="0.05"
+                        value={draft.voice.ttsRate}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, ttsRate: parseFloat(e.target.value) || 1.0 },
                           }))
                         }
                       />
-                      启动 Folio 时自动拉起本地 Kokoro 服务
-                    </label>
-                    {kokoroStatus.error && (
-                      <span className="form-hint" style={{ color: 'var(--danger)' }}>
-                        {kokoroStatus.error}
-                      </span>
-                    )}
+                    </div>
                   </div>
-                )}
+
+                  {draft.voice.ttsEngine === 'system' ? (
+                    <div className="form-field">
+                      <label className="form-label">系统已安装音色</label>
+                      <select
+                        className="select"
+                        value={draft.voice.ttsSystemVoice ?? ''}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, ttsSystemVoice: e.target.value },
+                          }))
+                        }
+                      >
+                        <option value="">自动选择中文音色（默认）</option>
+                        {systemVoices.map((v) => (
+                          <option key={`${v.name}-${v.lang}`} value={v.name}>
+                            {v.name} ({v.lang})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="preset-row">
+                        {TTS_PRESETS.map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            className="preset-pill"
+                            onClick={() =>
+                              setDraft((d) => ({
+                                ...d,
+                                voice: {
+                                  ...d.voice,
+                                  ttsReuseAiConfig: false,
+                                  ttsBaseUrl: p.baseUrl,
+                                  ttsModel: p.model,
+                                  ttsVoice: p.voice,
+                                },
+                              }))
+                            }
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <label className="checkbox-row">
+                        <input
+                          type="checkbox"
+                          checked={draft.voice.ttsReuseAiConfig}
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              voice: { ...d.voice, ttsReuseAiConfig: e.target.checked },
+                            }))
+                          }
+                        />
+                        复用「AI 模型」中的接口地址与 API Key
+                      </label>
+
+                      <div className="form-row">
+                        <div className="form-field">
+                          <label className="form-label">TTS Base URL</label>
+                          <input
+                            className="input"
+                            placeholder="https://api.openai.com/v1"
+                            disabled={draft.voice.ttsReuseAiConfig}
+                            value={draft.voice.ttsReuseAiConfig ? draft.ai.baseUrl : draft.voice.ttsBaseUrl}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                voice: { ...d.voice, ttsBaseUrl: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="form-field">
+                          <label className="form-label">TTS API Key</label>
+                          <input
+                            className="input"
+                            type="password"
+                            placeholder={draft.voice.ttsReuseAiConfig ? '已复用 AI API Key' : '可选'}
+                            disabled={draft.voice.ttsReuseAiConfig}
+                            value={draft.voice.ttsReuseAiConfig ? draft.ai.apiKey : draft.voice.ttsApiKey}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                voice: { ...d.voice, ttsApiKey: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="form-row">
+                        <div className="form-field">
+                          <label
+                            className="form-label"
+                            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                          >
+                            <span>TTS 模型</span>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                              disabled={fetchingTtsModels}
+                              onClick={handleFetchTtsModels}
+                            >
+                              拉取
+                            </button>
+                          </label>
+                          <ModelComboBox
+                            value={draft.voice.ttsModel}
+                            options={ttsModels}
+                            placeholder="tts-1 / cosyvoice2 / kokoro"
+                            openSignal={ttsOpenSignal}
+                            onChange={(nextModel) =>
+                              setDraft((d) => ({
+                                ...d,
+                                voice: { ...d.voice, ttsModel: nextModel },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="form-field">
+                          <label
+                            className="form-label"
+                            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                          >
+                            <span>音色（Voice）</span>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                              onClick={handleFetchTtsVoices}
+                            >
+                              拉取音色
+                            </button>
+                          </label>
+                          <ModelComboBox
+                            value={draft.voice.ttsVoice}
+                            options={ttsVoices}
+                            placeholder="zf_001 / 自定义音色名"
+                            openSignal={voiceOpenSignal}
+                            onChange={(nextVoice) =>
+                              setDraft((d) => ({
+                                ...d,
+                                voice: { ...d.voice, ttsVoice: nextVoice },
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                {/* STT */}
+                <section className="form-section">
+                  <h4 className="form-section-title">
+                    <span>语音识别（STT · /audio/transcriptions）</span>
+                  </h4>
+
+                  <div className="preset-row">
+                    {STT_PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        className="preset-pill"
+                        onClick={() =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: {
+                              ...d.voice,
+                              sttReuseAiConfig: false,
+                              sttBaseUrl: p.baseUrl,
+                              sttModel: p.model,
+                            },
+                          }))
+                        }
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={draft.voice.sttReuseAiConfig}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          voice: { ...d.voice, sttReuseAiConfig: e.target.checked },
+                        }))
+                      }
+                    />
+                    复用「AI 模型」中的接口地址与 API Key
+                  </label>
+
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label className="form-label">STT Base URL</label>
+                      <input
+                        className="input"
+                        placeholder="https://api.openai.com/v1"
+                        disabled={draft.voice.sttReuseAiConfig}
+                        value={draft.voice.sttReuseAiConfig ? draft.ai.baseUrl : draft.voice.sttBaseUrl}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, sttBaseUrl: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label className="form-label">STT API Key</label>
+                      <input
+                        className="input"
+                        type="password"
+                        placeholder={draft.voice.sttReuseAiConfig ? '已复用 AI API Key' : '可选'}
+                        disabled={draft.voice.sttReuseAiConfig}
+                        value={draft.voice.sttReuseAiConfig ? draft.ai.apiKey : draft.voice.sttApiKey}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, sttApiKey: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label
+                        className="form-label"
+                        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                      >
+                        <span>STT 模型</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                          disabled={fetchingSttModels}
+                          onClick={handleFetchSttModels}
+                        >
+                          拉取
+                        </button>
+                      </label>
+                      <ModelComboBox
+                        value={draft.voice.sttModel}
+                        options={sttModels}
+                        placeholder="gpt-4o-mini-transcribe / whisper-1"
+                        openSignal={sttOpenSignal}
+                        onChange={(nextModel) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, sttModel: nextModel },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label className="form-label">识别语言</label>
+                      <input
+                        className="input"
+                        placeholder="zh（留空自动检测）"
+                        value={draft.voice.sttLanguage}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, sttLanguage: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={draft.voice.autoSendAfterStt}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, autoSendAfterStt: e.target.checked },
+                          }))
+                        }
+                      />
+                      识别完成后自动发送提问
+                    </label>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={draft.voice.autoSpeakReply}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, autoSpeakReply: e.target.checked },
+                          }))
+                        }
+                      />
+                      AI 回复时自动分句朗读
+                    </label>
+                  </div>
+                </section>
+
+                {/* Realtime */}
+                <section className="form-section">
+                  <h4 className="form-section-title">
+                    <span>原生实时语音（OpenAI Realtime WebSocket）</span>
+                  </h4>
+
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={draft.voice.realtimeReuseAiConfig}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          voice: { ...d.voice, realtimeReuseAiConfig: e.target.checked },
+                        }))
+                      }
+                    />
+                    复用「AI 模型」中的接口地址与 API Key
+                  </label>
+
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label className="form-label">Realtime WS URL</label>
+                      <input
+                        className="input"
+                        placeholder="wss://api.openai.com/v1/realtime"
+                        disabled={draft.voice.realtimeReuseAiConfig}
+                        value={
+                          draft.voice.realtimeReuseAiConfig
+                            ? draft.ai.baseUrl
+                            : draft.voice.realtimeBaseUrl
+                        }
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, realtimeBaseUrl: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label className="form-label">Realtime API Key</label>
+                      <input
+                        className="input"
+                        type="password"
+                        placeholder={draft.voice.realtimeReuseAiConfig ? '已复用 AI API Key' : '可选'}
+                        disabled={draft.voice.realtimeReuseAiConfig}
+                        value={
+                          draft.voice.realtimeReuseAiConfig
+                            ? draft.ai.apiKey
+                            : draft.voice.realtimeApiKey
+                        }
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, realtimeApiKey: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label className="form-label">Realtime 模型</label>
+                      <input
+                        className="input"
+                        placeholder="gpt-4o-realtime-preview"
+                        value={draft.voice.realtimeModel}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, realtimeModel: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label className="form-label">Realtime 音色</label>
+                      <input
+                        className="input"
+                        placeholder="alloy / echo / sage"
+                        value={draft.voice.realtimeVoice}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, realtimeVoice: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* Local Services Tab — isolated from TTS/STT API forms */}
+            {activeTab === 'local' && hasAnyLocalService && (
+              <>
+                <span className="form-hint">
+                  以下为本机检测到的可选语音服务，Folio 仅通过 HTTP 与它们通信，并支持按需自动拉起。
+                </span>
 
                 {cosyStatus?.installed && (
-                  <div className="kokoro-status-box">
-                    <div className="kokoro-status-row">
+                  <section className="form-section">
+                    <h4 className="form-section-title">
                       <span>
                         <span className={`status-dot ${cosyStatus.running ? 'ok' : ''}`} />
-                        本地 CosyVoice2：{cosyStatus.running ? `运行中（${cosyStatus.voices.length} 个音色）` : '已安装，未启动'}
+                        CosyVoice2 声音克隆（127.0.0.1:9880）
                       </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={cosyBusy}
-                        onClick={handleToggleCosy}
-                      >
-                        {cosyBusy && <Loader2 size={12} className="spin" />}
-                        {cosyStatus.running ? '停止' : '启动'}
-                      </button>
-                    </div>
-                    <label className="checkbox-row" style={{ fontSize: 12 }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setDraft((d) => ({
+                              ...d,
+                              voice: {
+                                ...d.voice,
+                                ttsEngine: 'api',
+                                ttsReuseAiConfig: false,
+                                ttsBaseUrl: cosyStatus.url,
+                                ttsModel: 'cosyvoice2',
+                                ttsVoice: d.voice.ttsVoice || cosyStatus.voices[0]?.id || '',
+                              },
+                            }));
+                            setActiveTab('voice');
+                          }}
+                        >
+                          设为当前 TTS
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={cosyBusy}
+                          onClick={handleToggleCosy}
+                        >
+                          {cosyBusy && <Loader2 size={12} className="spin" />}
+                          {cosyStatus.running ? '停止' : '启动'}
+                        </button>
+                      </div>
+                    </h4>
+                    <span className="form-hint">
+                      {cosyStatus.running
+                        ? `运行中，已加载 ${cosyStatus.voices.length} 个参考音色。`
+                        : '已安装，未启动。'}
+                    </span>
+                    <label className="checkbox-row">
                       <input
                         type="checkbox"
                         checked={draft.voice.autoStartCosyVoice}
@@ -849,16 +1290,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }))
                         }
                       />
-                      启动 Folio 时自动拉起本地 CosyVoice2 服务
+                      启动 Folio 时自动拉起 CosyVoice2
                     </label>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, paddingTop: 6, borderTop: '1px dashed var(--border)' }}>
-                      <span className="form-label" style={{ fontSize: 11.5 }}>
-                        添加参考音色（5~15 秒干净人声 + 对应文字）
-                      </span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        paddingTop: 8,
+                        borderTop: '1px dashed var(--border)',
+                      }}
+                    >
+                      <span className="form-label">添加参考音色（5~15 秒干净人声 + 对应文字）</span>
                       <div className="form-row">
                         <input
                           className="input"
-                          style={{ padding: '5px 8px', fontSize: 12 }}
                           placeholder="音色名称"
                           value={refVoiceName}
                           onChange={(e) => setRefVoiceName(e.target.value)}
@@ -869,8 +1315,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                       <input
                         className="input"
-                        style={{ padding: '5px 8px', fontSize: 12 }}
-                        placeholder="参考音频对应的准确文字（可选）"
+                        placeholder="参考音频对应的准确文字（可选，填写后克隆效果更好）"
                         value={refVoicePrompt}
                         onChange={(e) => setRefVoicePrompt(e.target.value)}
                       />
@@ -880,597 +1325,350 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </span>
                       )}
                     </div>
-                  </div>
+                    {cosyStatus.error && (
+                      <span className="form-hint" style={{ color: 'var(--danger)' }}>
+                        {cosyStatus.error}
+                      </span>
+                    )}
+                  </section>
                 )}
 
-                <div className="preset-row">
-                  {TTS_PRESETS.map((p) => (
-                    <button
-                      key={p.label}
-                      type="button"
-                      className="preset-pill"
-                      onClick={() =>
-                        setDraft((d) => ({
-                          ...d,
-                          voice: {
-                            ...d.voice,
-                            ttsReuseAiConfig: false,
-                            ttsBaseUrl: p.baseUrl,
-                            ttsModel: p.model,
-                            ttsVoice: p.voice,
-                          },
-                        }))
-                      }
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={draft.voice.ttsReuseAiConfig}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        voice: { ...d.voice, ttsReuseAiConfig: e.target.checked },
-                      }))
-                    }
-                  />
-                  TTS 复用上方 AI 接口地址与 API Key
-                </label>
-                {!draft.voice.ttsReuseAiConfig && (
-                  <div className="form-row">
-                    <div className="form-field">
-                      <label className="form-label">TTS Base URL</label>
+                {kokoroStatus?.installed && (
+                  <section className="form-section">
+                    <h4 className="form-section-title">
+                      <span>
+                        <span className={`status-dot ${kokoroStatus.running ? 'ok' : ''}`} />
+                        Kokoro TTS（127.0.0.1:8880）
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setDraft((d) => ({
+                              ...d,
+                              voice: {
+                                ...d.voice,
+                                ttsEngine: 'api',
+                                ttsReuseAiConfig: false,
+                                ttsBaseUrl: kokoroStatus.url,
+                                ttsModel: 'kokoro',
+                                ttsVoice: 'zf_001',
+                              },
+                            }));
+                            setActiveTab('voice');
+                          }}
+                        >
+                          设为当前 TTS
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={kokoroBusy}
+                          onClick={handleToggleKokoro}
+                        >
+                          {kokoroBusy && <Loader2 size={12} className="spin" />}
+                          {kokoroStatus.running ? '停止' : '启动'}
+                        </button>
+                      </div>
+                    </h4>
+                    <span className="form-hint">
+                      {kokoroStatus.running
+                        ? `运行中（${kokoroStatus.voices.length} 个音色）。`
+                        : '已安装，未启动。'}
+                    </span>
+                    <label className="checkbox-row">
                       <input
-                        className="input"
-                        placeholder="https://api.openai.com/v1"
-                        value={draft.voice.ttsBaseUrl}
+                        type="checkbox"
+                        checked={draft.voice.autoStartKokoro}
                         onChange={(e) =>
                           setDraft((d) => ({
                             ...d,
-                            voice: { ...d.voice, ttsBaseUrl: e.target.value },
+                            voice: { ...d.voice, autoStartKokoro: e.target.checked },
                           }))
                         }
                       />
-                    </div>
-                    <div className="form-field">
-                      <label className="form-label">TTS API Key</label>
-                      <input
-                        className="input"
-                        type="password"
-                        value={draft.voice.ttsApiKey}
-                        onChange={(e) =>
-                          setDraft((d) => ({
-                            ...d,
-                            voice: { ...d.voice, ttsApiKey: e.target.value },
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
+                      启动 Folio 时自动拉起 Kokoro
+                    </label>
+                    {kokoroStatus.error && (
+                      <span className="form-hint" style={{ color: 'var(--danger)' }}>
+                        {kokoroStatus.error}
+                      </span>
+                    )}
+                  </section>
                 )}
-                <div className="form-row">
-                  <div className="form-field">
-                    <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>TTS 模型</span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ height: 20, padding: '0 6px', fontSize: 11 }}
-                        disabled={fetchingTtsModels}
-                        onClick={handleFetchTtsModels}
-                      >
-                        拉取
-                      </button>
+
+                {sttStatus?.installed && (
+                  <section className="form-section">
+                    <h4 className="form-section-title">
+                      <span>
+                        <span className={`status-dot ${sttStatus.running ? 'ok' : ''}`} />
+                        Faster-Whisper STT（127.0.0.1:8000）
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setDraft((d) => ({
+                              ...d,
+                              voice: {
+                                ...d.voice,
+                                sttReuseAiConfig: false,
+                                sttBaseUrl: sttStatus.url,
+                                sttModel: 'Systran/faster-whisper-small',
+                              },
+                            }));
+                            setActiveTab('voice');
+                          }}
+                        >
+                          设为当前 STT
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={sttBusy}
+                          onClick={handleToggleLocalStt}
+                        >
+                          {sttBusy && <Loader2 size={12} className="spin" />}
+                          {sttStatus.running ? '停止' : '启动'}
+                        </button>
+                      </div>
+                    </h4>
+                    <span className="form-hint">
+                      {sttStatus.running ? '运行中。' : '已安装，未启动。'}
+                    </span>
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={draft.voice.autoStartLocalStt}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, autoStartLocalStt: e.target.checked },
+                          }))
+                        }
+                      />
+                      启动 Folio 时自动拉起 Faster-Whisper
                     </label>
-                    <ModelComboBox
-                      value={draft.voice.ttsModel}
-                      options={ttsModels}
-                      placeholder="tts-1 / kokoro"
-                      openSignal={ttsOpenSignal}
-                      onChange={(nextModel) =>
-                        setDraft((d) => ({
-                          ...d,
-                          voice: { ...d.voice, ttsModel: nextModel },
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>音色（Voice / 自定义音色名）</span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ height: 20, padding: '0 6px', fontSize: 11 }}
-                        onClick={handleFetchTtsVoices}
-                      >
-                        拉取音色
-                      </button>
-                    </label>
-                    <ModelComboBox
-                      value={draft.voice.ttsVoice}
-                      options={ttsVoices}
-                      placeholder="zf_001 / zm_009"
-                      openSignal={voiceOpenSignal}
-                      onChange={(nextVoice) =>
-                        setDraft((d) => ({
-                          ...d,
-                          voice: { ...d.voice, ttsVoice: nextVoice },
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
+                    {sttStatus.error && (
+                      <span className="form-hint" style={{ color: 'var(--danger)' }}>
+                        {sttStatus.error}
+                      </span>
+                    )}
+                  </section>
+                )}
               </>
             )}
 
-            <div className="form-field" style={{ marginTop: 4 }}>
-              <label className="form-label">语音识别（STT · /audio/transcriptions）</label>
+            {/* Trilium Tab */}
+            {activeTab === 'trilium' && (
+              <section className="form-section">
+                <h4 className="form-section-title">
+                  <span>Trilium Notes / TriliumNext 集成（ETAPI）</span>
+                  <button
+                    className="btn btn-sm"
+                    onClick={handleTestTrilium}
+                    disabled={testing}
+                  >
+                    {testing && <Loader2 size={13} className="spin" />}
+                    测试连接
+                  </button>
+                </h4>
 
-              {sttStatus?.installed && (
-                <div className="kokoro-status-box">
-                  <div className="kokoro-status-row">
-                    <span>
-                      <span className={`status-dot ${sttStatus.running ? 'ok' : ''}`} />
-                      本地 Faster-Whisper：{sttStatus.running ? '运行中（127.0.0.1:8000）' : '已安装，未启动'}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={sttBusy}
-                      onClick={handleToggleLocalStt}
-                    >
-                      {sttBusy && <Loader2 size={12} className="spin" />}
-                      {sttStatus.running ? '停止' : '启动'}
-                    </button>
-                  </div>
-                  <label className="checkbox-row" style={{ fontSize: 12 }}>
+                <div className="form-row">
+                  <div className="form-field">
+                    <label className="form-label">服务地址（Server URL）</label>
                     <input
-                      type="checkbox"
-                      checked={draft.voice.autoStartLocalStt}
+                      className="input"
+                      placeholder="http://127.0.0.1:37840"
+                      value={draft.trilium.serverUrl}
                       onChange={(e) =>
                         setDraft((d) => ({
                           ...d,
-                          voice: { ...d.voice, autoStartLocalStt: e.target.checked },
+                          trilium: { ...d.trilium, serverUrl: e.target.value },
                         }))
                       }
                     />
-                    启动 Folio 时自动拉起本地 Faster-Whisper 服务
-                  </label>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-label">父笔记 ID（默认 root）</label>
+                    <input
+                      className="input"
+                      placeholder="root"
+                      value={draft.trilium.parentNoteId}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          trilium: { ...d.trilium, parentNoteId: e.target.value },
+                        }))
+                      }
+                    />
+                  </div>
                 </div>
-              )}
 
-              <div className="preset-row">
-                {STT_PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    className="preset-pill"
-                    onClick={() =>
-                      setDraft((d) => ({
-                        ...d,
-                        voice: {
-                          ...d.voice,
-                          sttReuseAiConfig: false,
-                          sttBaseUrl: p.baseUrl,
-                          sttModel: p.model,
-                        },
-                      }))
-                    }
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.voice.sttReuseAiConfig}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, sttReuseAiConfig: e.target.checked },
-                    }))
-                  }
-                />
-                STT 复用上方 AI 接口地址与 API Key
-              </label>
-            </div>
-
-            {!draft.voice.sttReuseAiConfig && (
-              <div className="form-row">
                 <div className="form-field">
-                  <label className="form-label">STT Base URL</label>
-                  <input
-                    className="input"
-                    placeholder="https://api.openai.com/v1"
-                    value={draft.voice.sttBaseUrl}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        voice: { ...d.voice, sttBaseUrl: e.target.value },
-                      }))
-                    }
-                  />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">STT API Key</label>
+                  <label className="form-label">ETAPI Token</label>
                   <input
                     className="input"
                     type="password"
-                    value={draft.voice.sttApiKey}
+                    placeholder="在 Trilium 中打开 选项 → ETAPI 创建令牌"
+                    value={draft.trilium.token}
                     onChange={(e) =>
                       setDraft((d) => ({
                         ...d,
-                        voice: { ...d.voice, sttApiKey: e.target.value },
+                        trilium: { ...d.trilium, token: e.target.value },
                       }))
                     }
                   />
+                  <span className="form-hint">
+                    桌面版 Trilium 默认端口通常为 37840；Docker/服务端通常为 8080。
+                  </span>
                 </div>
-              </div>
-            )}
 
-            <div className="form-row">
-              <div className="form-field">
-                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>STT 模型</span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ height: 20, padding: '0 6px', fontSize: 11 }}
-                    disabled={fetchingSttModels}
-                    onClick={handleFetchSttModels}
-                  >
-                    拉取
-                  </button>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.trilium.groupByBook}
+                    onChange={(e) =>
+                      setDraft((d) => ({
+                        ...d,
+                        trilium: { ...d.trilium, groupByBook: e.target.checked },
+                      }))
+                    }
+                  />
+                  按书籍自动归档（为每本书在 Trilium 创建《书名》阅读笔记父节点）
                 </label>
-                <ModelComboBox
-                  value={draft.voice.sttModel}
-                  options={sttModels}
-                  placeholder="gpt-4o-mini-transcribe / whisper-1"
-                  openSignal={sttOpenSignal}
-                  onChange={(nextModel) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, sttModel: nextModel },
-                    }))
-                  }
-                />
-              </div>
-              <div className="form-field">
-                <label className="form-label">识别语言</label>
-                <input
-                  className="input"
-                  placeholder="zh（留空自动检测）"
-                  value={draft.voice.sttLanguage}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, sttLanguage: e.target.value },
-                    }))
-                  }
-                />
-              </div>
-            </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.voice.autoSendAfterStt}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, autoSendAfterStt: e.target.checked },
-                    }))
-                  }
-                />
-                语音识别完成后自动发送提问
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.voice.autoSpeakReply}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, autoSpeakReply: e.target.checked },
-                    }))
-                  }
-                />
-                AI 回复时自动流式分句朗读
-              </label>
-            </div>
-
-            <div className="form-field" style={{ marginTop: 4 }}>
-              <label className="form-label">原生实时语音（OpenAI Realtime WebSocket）</label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.voice.realtimeReuseAiConfig}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, realtimeReuseAiConfig: e.target.checked },
-                    }))
-                  }
-                />
-                Realtime 复用上方 AI 接口地址与 API Key
-              </label>
-            </div>
-
-            {!draft.voice.realtimeReuseAiConfig && (
-              <div className="form-row">
-                <div className="form-field">
-                  <label className="form-label">Realtime WS URL</label>
+                <label className="checkbox-row">
                   <input
-                    className="input"
-                    placeholder="wss://api.openai.com/v1/realtime"
-                    value={draft.voice.realtimeBaseUrl}
+                    type="checkbox"
+                    checked={draft.trilium.includeAiExplanation}
                     onChange={(e) =>
                       setDraft((d) => ({
                         ...d,
-                        voice: { ...d.voice, realtimeBaseUrl: e.target.value },
+                        trilium: { ...d.trilium, includeAiExplanation: e.target.checked },
                       }))
                     }
                   />
-                </div>
-                <div className="form-field">
-                  <label className="form-label">Realtime API Key</label>
-                  <input
-                    className="input"
-                    type="password"
-                    value={draft.voice.realtimeApiKey}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        voice: { ...d.voice, realtimeApiKey: e.target.value },
-                      }))
-                    }
-                  />
-                </div>
-              </div>
+                  同步批注时自动附带已保存的 AI 解释
+                </label>
+
+                {testResult && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12.5,
+                      color: testResult.ok ? 'var(--success)' : 'var(--danger)',
+                    }}
+                  >
+                    {testResult.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+                    <span>{testResult.message}</span>
+                  </div>
+                )}
+              </section>
             )}
 
-            <div className="form-row">
-              <div className="form-field">
-                <label className="form-label">Realtime 模型</label>
-                <input
-                  className="input"
-                  placeholder="gpt-4o-realtime-preview"
-                  value={draft.voice.realtimeModel}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, realtimeModel: e.target.value },
-                    }))
-                  }
-                />
-              </div>
-              <div className="form-field">
-                <label className="form-label">Realtime 音色</label>
-                <input
-                  className="input"
-                  placeholder="alloy / echo / sage"
-                  value={draft.voice.realtimeVoice}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      voice: { ...d.voice, realtimeVoice: e.target.value },
-                    }))
-                  }
-                />
-              </div>
-            </div>
-            <span className="form-hint">
-              提示：云端 STT / API TTS / Realtime 均会消耗对应服务商的额外费用；使用「系统离线语音」则完全免费。
-            </span>
-          </section>
+            {/* General / Storage Tab */}
+            {activeTab === 'general' && (
+              <>
+                <section className="form-section">
+                  <h4 className="form-section-title">
+                    <span>笔记与数据存储位置</span>
+                    <button
+                      className="btn btn-sm"
+                      type="button"
+                      onClick={() => window.folioAPI.openStorageDir().catch(() => {})}
+                    >
+                      <FolderOpen size={13} />
+                      打开目录
+                    </button>
+                  </h4>
 
-          {/* Trilium Section */}
-          <section className="form-section">
-            <h4 className="form-section-title">
-              <span>Trilium Notes / TriliumNext 集成（ETAPI）</span>
-              <button
-                className="btn btn-sm"
-                onClick={handleTestTrilium}
-                disabled={testing}
-              >
-                {testing && <Loader2 size={13} className="spin" />}
-                测试连接
-              </button>
-            </h4>
+                  <div className="form-field">
+                    <label className="form-label">当前存储目录</label>
+                    <input
+                      className="input"
+                      readOnly
+                      value={storageInfo?.dataDir ?? '加载中…'}
+                    />
+                    <span className="form-hint">
+                      包含 <code>library.json</code>（书架与进度）、<code>annotations/</code>（划线与批注）、<code>chats/</code>（AI 对话记录）。
+                      配置文件 <code>settings.json</code> 始终保留在系统默认目录。
+                    </span>
+                  </div>
 
-            <div className="form-row">
-              <div className="form-field">
-                <label className="form-label">服务地址（Server URL）</label>
-                <input
-                  className="input"
-                  placeholder="http://127.0.0.1:37840"
-                  value={draft.trilium.serverUrl}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      trilium: { ...d.trilium, serverUrl: e.target.value },
-                    }))
-                  }
-                />
-              </div>
-              <div className="form-field">
-                <label className="form-label">父笔记 ID（默认 root）</label>
-                <input
-                  className="input"
-                  placeholder="root"
-                  value={draft.trilium.parentNoteId}
-                  onChange={(e) =>
-                    setDraft((d) => ({
-                      ...d,
-                      trilium: { ...d.trilium, parentNoteId: e.target.value },
-                    }))
-                  }
-                />
-              </div>
-            </div>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={migrateOnMove}
+                      onChange={(e) => setMigrateOnMove(e.target.checked)}
+                    />
+                    切换目录时自动复制迁移现有书架、批注与对话文件
+                  </label>
 
-            <div className="form-field">
-              <label className="form-label">ETAPI Token</label>
-              <input
-                className="input"
-                type="password"
-                placeholder="在 Trilium 中打开 选项 → ETAPI 创建令牌"
-                value={draft.trilium.token}
-                onChange={(e) =>
-                  setDraft((d) => ({
-                    ...d,
-                    trilium: { ...d.trilium, token: e.target.value },
-                  }))
-                }
-              />
-              <span className="form-hint">
-                桌面版 Trilium 默认端口通常为 37840；Docker/服务端通常为 8080。
-              </span>
-            </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="btn btn-sm"
+                      type="button"
+                      onClick={handleChooseDataDir}
+                    >
+                      <FolderOpen size={13} />
+                      更改目录…
+                    </button>
+                    {storageInfo?.isCustom && (
+                      <button
+                        className="btn btn-sm"
+                        type="button"
+                        onClick={handleResetDataDir}
+                      >
+                        <RotateCcw size={13} />
+                        恢复默认
+                      </button>
+                    )}
+                  </div>
 
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={draft.trilium.groupByBook}
-                onChange={(e) =>
-                  setDraft((d) => ({
-                    ...d,
-                    trilium: { ...d.trilium, groupByBook: e.target.checked },
-                  }))
-                }
-              />
-              按书籍自动归档（为每本书在 Trilium 创建《书名》阅读笔记父节点）
-            </label>
+                  {storageMsg && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 12.5,
+                        color: storageMsg.ok ? 'var(--success)' : 'var(--danger)',
+                      }}
+                    >
+                      {storageMsg.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+                      <span>{storageMsg.text}</span>
+                    </div>
+                  )}
+                </section>
 
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={draft.trilium.includeAiExplanation}
-                onChange={(e) =>
-                  setDraft((d) => ({
-                    ...d,
-                    trilium: { ...d.trilium, includeAiExplanation: e.target.checked },
-                  }))
-                }
-              />
-              同步批注时自动附带已保存的 AI 解释
-            </label>
-
-            {testResult && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 12.5,
-                  color: testResult.ok ? 'var(--success)' : 'var(--danger)',
-                }}
-              >
-                {testResult.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
-                <span>{testResult.message}</span>
-              </div>
+                <section className="form-section">
+                  <h4 className="form-section-title">
+                    <span>客户端启动</span>
+                  </h4>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={openAtLogin}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setOpenAtLogin(next);
+                        window.folioAPI.setOpenAtLogin(next).catch(() => false);
+                      }}
+                    />
+                    开机自动启动 Folio Reader
+                  </label>
+                  <span className="form-hint">
+                    开启后 Windows 登录时会自动启动客户端。
+                  </span>
+                </section>
+              </>
             )}
-          </section>
-
-          {/* Storage Location Section */}
-          <section className="form-section">
-            <h4 className="form-section-title">
-              <span>笔记与数据存储位置</span>
-              <button
-                className="btn btn-sm"
-                type="button"
-                onClick={() => window.folioAPI.openStorageDir().catch(() => {})}
-              >
-                <FolderOpen size={13} />
-                打开目录
-              </button>
-            </h4>
-
-            <div className="form-field">
-              <label className="form-label">当前存储目录</label>
-              <input
-                className="input"
-                readOnly
-                value={storageInfo?.dataDir ?? '加载中…'}
-              />
-              <span className="form-hint">
-                包含 <code>library.json</code>（书架与进度）、<code>annotations/</code>（划线与批注）、<code>chats/</code>（AI 对话记录）。可指向网盘或 Git 目录方便同步备份；配置文件 <code>settings.json</code> 始终保留在系统默认目录。
-              </span>
-            </div>
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={migrateOnMove}
-                onChange={(e) => setMigrateOnMove(e.target.checked)}
-              />
-              切换目录时自动复制迁移现有书架、批注与对话文件
-            </label>
-
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                className="btn btn-sm"
-                type="button"
-                onClick={handleChooseDataDir}
-              >
-                <FolderOpen size={13} />
-                更改目录…
-              </button>
-              {storageInfo?.isCustom && (
-                <button
-                  className="btn btn-sm"
-                  type="button"
-                  onClick={handleResetDataDir}
-                >
-                  <RotateCcw size={13} />
-                  恢复默认
-                </button>
-              )}
-            </div>
-
-            {storageMsg && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 12.5,
-                  color: storageMsg.ok ? 'var(--success)' : 'var(--danger)',
-                }}
-              >
-                {storageMsg.ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
-                <span>{storageMsg.text}</span>
-              </div>
-            )}
-          </section>
-
-          {/* General / Startup Section */}
-          <section className="form-section">
-            <h4 className="form-section-title">
-              <span>客户端启动</span>
-            </h4>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={openAtLogin}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setOpenAtLogin(next);
-                  window.folioAPI.setOpenAtLogin(next).catch(() => false);
-                }}
-              />
-              开机自动启动 Folio Reader
-            </label>
-            <span className="form-hint">
-              打包为独立 .exe 后生效；开启后 Windows 登录时会自动启动客户端。
-            </span>
-          </section>
+          </div>
         </div>
 
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
