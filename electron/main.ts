@@ -43,6 +43,12 @@ import {
   stopRealtimeSession,
 } from './realtime-service';
 import {
+  fetchKokoroVoices,
+  getKokoroStatus,
+  startKokoroIfInstalled,
+  stopKokoro,
+} from './kokoro-manager';
+import {
   exportBookNotesToTrilium,
   pushAnnotationToTrilium,
   pushQuickNoteToTrilium,
@@ -391,6 +397,16 @@ function registerIpcHandlers(): void {
     stopRealtimeSession();
   });
 
+  ipcMain.handle('kokoro:status', () => getKokoroStatus());
+  ipcMain.handle('kokoro:start', () => startKokoroIfInstalled());
+  ipcMain.handle('kokoro:stop', () => {
+    stopKokoro();
+    return getKokoroStatus();
+  });
+  ipcMain.handle('kokoro:voices', (_event, baseUrl?: string) =>
+    fetchKokoroVoices(baseUrl)
+  );
+
   ipcMain.handle('trilium:test', async (_event, override?: TriliumSettings) => {
     const settings = override ?? (await getSettings()).trilium;
     return testTriliumConnection(settings);
@@ -467,6 +483,16 @@ app.whenReady().then(() => {
   registerIpcHandlers();
   createWindow();
 
+  // Auto-start local Kokoro TTS ONLY if installed AND enabled in settings
+  getSettings()
+    .then((s) => {
+      if (s.voice.autoStartKokoro && s.voice.ttsEngine === 'api') {
+        return startKokoroIfInstalled();
+      }
+      return undefined;
+    })
+    .catch(() => {});
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
@@ -477,7 +503,12 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   stopRealtimeSession();
   abortAllTts();
+  stopKokoro();
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+
+app.on('before-quit', () => {
+  stopKokoro();
 });

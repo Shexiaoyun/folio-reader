@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FolderOpen, Loader2, RotateCcw, Volume2, X, XCircle } from 'lucide-react';
 import type { AiAgentIntensity, AppSettings, TriliumTestResult, TtsEngine } from '../../shared/types';
 import { TtsPlaybackQueue } from '../voice/tts-queue';
+import { ModelComboBox } from './ModelComboBox';
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -46,7 +47,7 @@ const STT_PRESETS = [
 const TTS_PRESETS = [
   { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'tts-1', voice: 'alloy' },
   { label: '硅基流动 CosyVoice', baseUrl: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/CosyVoice2-0.5B', voice: 'FunAudioLLM/CosyVoice2-0.5B:alex' },
-  { label: '本地 Kokoro-FastAPI', baseUrl: 'http://127.0.0.1:8880/v1', model: 'kokoro', voice: 'zf_xiaoxiao' },
+  { label: '本地 Kokoro (中文103音色)', baseUrl: 'http://127.0.0.1:8880/v1', model: 'kokoro', voice: 'zf_001' },
   { label: '本地 Edge-TTS 兼容', baseUrl: 'http://127.0.0.1:5050/v1', model: 'tts-1', voice: 'zh-CN-XiaoxiaoNeural' },
 ];
 
@@ -105,11 +106,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     'kokoro',
   ]);
   const [fetchingTtsModels, setFetchingTtsModels] = useState(false);
+  const [aiOpenSignal, setAiOpenSignal] = useState(0);
+  const [sttOpenSignal, setSttOpenSignal] = useState(0);
+  const [ttsOpenSignal, setTtsOpenSignal] = useState(0);
+  const [ttsVoices, setTtsVoices] = useState<Array<{ value: string; label: string }>>([
+    { value: 'zf_001', label: '中文女声 001 (默认推荐)' },
+    { value: 'zf_002', label: '中文女声 002' },
+    { value: 'zf_003', label: '中文女声 003' },
+    { value: 'zm_009', label: '中文男声 009 (推荐)' },
+    { value: 'zm_010', label: '中文男声 010' },
+    { value: 'af_maple', label: 'Maple (英文女声)' },
+    { value: 'af_sol', label: 'Sol (英文女声)' },
+    { value: 'alloy', label: 'alloy (OpenAI)' },
+  ]);
+  const [voiceOpenSignal, setVoiceOpenSignal] = useState(0);
+  const [kokoroStatus, setKokoroStatus] = useState<{
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  } | null>(null);
+  const [kokoroBusy, setKokoroBusy] = useState(false);
   const [systemVoices, setSystemVoices] = useState<Array<{ name: string; lang: string }>>([]);
 
   useEffect(() => {
     window.folioAPI.getOpenAtLogin().then(setOpenAtLogin).catch(() => {});
     window.folioAPI.getStorageInfo().then(setStorageInfo).catch(() => {});
+    window.folioAPI
+      .getKokoroStatus()
+      .then((st) => {
+        setKokoroStatus(st);
+        if (st.voices.length > 0) {
+          setTtsVoices(st.voices.map((v) => ({ value: v.id, label: v.name })));
+        }
+      })
+      .catch(() => {});
 
     const loadVoices = () => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -142,12 +176,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
       if (res.ok && res.models.length > 0) {
         setAiModels(res.models);
-        setAiModelsMsg({ ok: true, text: `已实时获取 ${res.models.length} 个模型，可在下方输入或下拉选择` });
+        setAiOpenSignal((s) => s + 1);
+        setAiModelsMsg({ ok: true, text: `已实时获取 ${res.models.length} 个模型，已为你展开列表` });
       } else {
         setAiModels(FALLBACK_AI_MODELS);
+        setAiOpenSignal((s) => s + 1);
         setAiModelsMsg({
           ok: false,
-          text: `${res.error || '无法获取'}，已保留常用模型预设`,
+          text: `${res.error || '无法获取'}，已展开常用模型预设`,
         });
       }
     } finally {
@@ -164,6 +200,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (res.ok && res.models.length > 0) {
         setSttModels(res.models);
       }
+      setSttOpenSignal((s) => s + 1);
     } finally {
       setFetchingSttModels(false);
     }
@@ -178,8 +215,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (res.ok && res.models.length > 0) {
         setTtsModels(res.models);
       }
+      setTtsOpenSignal((s) => s + 1);
     } finally {
       setFetchingTtsModels(false);
+    }
+  };
+
+  const handleFetchTtsVoices = async () => {
+    const baseUrl = draft.voice.ttsReuseAiConfig ? draft.ai.baseUrl : draft.voice.ttsBaseUrl;
+    const list = await window.folioAPI.getKokoroVoices(baseUrl).catch(() => []);
+    if (list.length > 0) {
+      setTtsVoices(list.map((v) => ({ value: v.id, label: v.name })));
+    }
+    setVoiceOpenSignal((s) => s + 1);
+  };
+
+  const handleToggleKokoro = async () => {
+    if (!kokoroStatus?.installed) return;
+    setKokoroBusy(true);
+    try {
+      const next = kokoroStatus.running
+        ? await window.folioAPI.stopKokoro()
+        : await window.folioAPI.startKokoro();
+      setKokoroStatus(next);
+      if (next.voices.length > 0) {
+        setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
+      }
+    } finally {
+      setKokoroBusy(false);
     }
   };
 
@@ -323,20 +386,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     拉取模型
                   </button>
                 </label>
-                <input
-                  className="input"
-                  list="folio-ai-models"
-                  placeholder="gpt-4o-mini / deepseek-chat"
+                <ModelComboBox
                   value={draft.ai.model}
-                  onChange={(e) =>
-                    setDraft((d) => ({ ...d, ai: { ...d.ai, model: e.target.value } }))
+                  options={aiModels}
+                  placeholder="gpt-4o-mini / deepseek-chat"
+                  openSignal={aiOpenSignal}
+                  onChange={(nextModel) =>
+                    setDraft((d) => ({ ...d, ai: { ...d.ai, model: nextModel } }))
                   }
                 />
-                <datalist id="folio-ai-models">
-                  {aiModels.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
               </div>
               <div className="form-field">
                 <label className="form-label">温度（Temperature）</label>
@@ -502,6 +560,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {draft.voice.ttsEngine === 'api' && (
               <>
+                {/* Local Kokoro managed service card */}
+                <div className="kokoro-status-box">
+                  <div className="kokoro-status-row">
+                    <span>
+                      <span
+                        className={`status-dot ${kokoroStatus?.running ? 'ok' : ''}`}
+                      />
+                      本地 Kokoro 服务：
+                      {!kokoroStatus
+                        ? '检测中…'
+                        : !kokoroStatus.installed
+                        ? '未安装（不会自动拉起）'
+                        : kokoroStatus.running
+                        ? `运行中（${kokoroStatus.voices.length} 个音色）`
+                        : '已安装，未启动'}
+                    </span>
+                    {kokoroStatus?.installed && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={kokoroBusy}
+                        onClick={handleToggleKokoro}
+                      >
+                        {kokoroBusy && <Loader2 size={12} className="spin" />}
+                        {kokoroStatus.running ? '停止服务' : '启动服务'}
+                      </button>
+                    )}
+                  </div>
+                  {kokoroStatus?.installed && (
+                    <label className="checkbox-row" style={{ fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={draft.voice.autoStartKokoro}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            voice: { ...d.voice, autoStartKokoro: e.target.checked },
+                          }))
+                        }
+                      />
+                      启动 Folio 时自动拉起本地 Kokoro 服务（退出时自动关闭）
+                    </label>
+                  )}
+                  {kokoroStatus?.error && (
+                    <span className="form-hint" style={{ color: 'var(--danger)' }}>
+                      {kokoroStatus.error}
+                    </span>
+                  )}
+                </div>
+
                 <div className="preset-row">
                   {TTS_PRESETS.map((p) => (
                     <button
@@ -584,34 +692,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         拉取
                       </button>
                     </label>
-                    <input
-                      className="input"
-                      list="folio-tts-models"
-                      placeholder="tts-1 / gpt-4o-mini-tts"
+                    <ModelComboBox
                       value={draft.voice.ttsModel}
-                      onChange={(e) =>
+                      options={ttsModels}
+                      placeholder="tts-1 / kokoro"
+                      openSignal={ttsOpenSignal}
+                      onChange={(nextModel) =>
                         setDraft((d) => ({
                           ...d,
-                          voice: { ...d.voice, ttsModel: e.target.value },
+                          voice: { ...d.voice, ttsModel: nextModel },
                         }))
                       }
                     />
-                    <datalist id="folio-tts-models">
-                      {ttsModels.map((m) => (
-                        <option key={m} value={m} />
-                      ))}
-                    </datalist>
                   </div>
                   <div className="form-field">
-                    <label className="form-label">音色（Voice / 自定义音色名）</label>
-                    <input
-                      className="input"
-                      placeholder="alloy / nova / shimmer"
+                    <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>音色（Voice / 自定义音色名）</span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ height: 20, padding: '0 6px', fontSize: 11 }}
+                        onClick={handleFetchTtsVoices}
+                      >
+                        拉取音色
+                      </button>
+                    </label>
+                    <ModelComboBox
                       value={draft.voice.ttsVoice}
-                      onChange={(e) =>
+                      options={ttsVoices}
+                      placeholder="zf_001 / zm_009"
+                      openSignal={voiceOpenSignal}
+                      onChange={(nextVoice) =>
                         setDraft((d) => ({
                           ...d,
-                          voice: { ...d.voice, ttsVoice: e.target.value },
+                          voice: { ...d.voice, ttsVoice: nextVoice },
                         }))
                       }
                     />
@@ -706,23 +820,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     拉取
                   </button>
                 </label>
-                <input
-                  className="input"
-                  list="folio-stt-models"
-                  placeholder="gpt-4o-mini-transcribe / whisper-1"
+                <ModelComboBox
                   value={draft.voice.sttModel}
-                  onChange={(e) =>
+                  options={sttModels}
+                  placeholder="gpt-4o-mini-transcribe / whisper-1"
+                  openSignal={sttOpenSignal}
+                  onChange={(nextModel) =>
                     setDraft((d) => ({
                       ...d,
-                      voice: { ...d.voice, sttModel: e.target.value },
+                      voice: { ...d.voice, sttModel: nextModel },
                     }))
                   }
                 />
-                <datalist id="folio-stt-models">
-                  {sttModels.map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
               </div>
               <div className="form-field">
                 <label className="form-label">识别语言</label>

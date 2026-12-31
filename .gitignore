@@ -17,6 +17,8 @@ builder-effective-config.yaml
 
 # Local user data & books (safety net)
 folio-data/
+services/kokoro/.venv/
+services/kokoro/models/
 settings.json
 library.json
 *.pdf

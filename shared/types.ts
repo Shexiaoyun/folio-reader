@@ -109,6 +109,7 @@ export interface VoiceSettings {
   ttsModel: string;
   ttsVoice: string;
   ttsRate: number;
+  autoStartKokoro: boolean;
   // UX toggles
   autoSendAfterStt: boolean;
   autoSpeakReply: boolean;
@@ -238,6 +239,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     ttsModel: 'tts-1',
     ttsVoice: 'alloy',
     ttsRate: 1.05,
+    autoStartKokoro: true,
     autoSendAfterStt: false,
     autoSpeakReply: false,
     realtimeReuseAiConfig: true,

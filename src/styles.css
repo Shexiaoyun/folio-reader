@@ -1779,6 +1779,101 @@ button {
   }
 }
 
+/* Custom searchable ComboBox & Kokoro status */
+.combobox-wrap {
+  position: relative;
+  width: 100%;
+}
+.combobox-input {
+  padding-right: 30px;
+}
+.combobox-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.combobox-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.combobox-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  z-index: 150;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.combobox-option {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.combobox-option:hover {
+  background: var(--bg-hover);
+}
+.combobox-option.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.combobox-sub {
+  font-size: 11px;
+  color: var(--text-subtle);
+  font-family: 'Cascadia Code', Consolas, monospace;
+}
+.combobox-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-subtle);
+  text-align: center;
+}
+.kokoro-status-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+}
+.kokoro-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

@@ -82,6 +82,34 @@ export interface FolioAPI {
   interruptRealtime: () => Promise<void>;
   stopRealtime: () => Promise<void>;
   onRealtimeEvent: (callback: (event: RealtimeEventPayload) => void) => () => void;
+  getKokoroStatus: () => Promise<{
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  startKokoro: () => Promise<{
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  stopKokoro: () => Promise<{
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  getKokoroVoices: (baseUrl?: string) => Promise<Array<{ id: string; name: string }>>;
   testTrilium: (override?: TriliumSettings) => Promise<TriliumTestResult>;
   pushAnnotationToTrilium: (bookId: string, annotationId: string) => Promise<TriliumPushResult>;
   pushQuickNoteToTrilium: (
@@ -147,6 +175,10 @@ const api: FolioAPI = {
     ipcRenderer.on('realtime:event', handler);
     return () => ipcRenderer.removeListener('realtime:event', handler);
   },
+  getKokoroStatus: () => ipcRenderer.invoke('kokoro:status'),
+  startKokoro: () => ipcRenderer.invoke('kokoro:start'),
+  stopKokoro: () => ipcRenderer.invoke('kokoro:stop'),
+  getKokoroVoices: (baseUrl) => ipcRenderer.invoke('kokoro:voices', baseUrl),
   testTrilium: (override) => ipcRenderer.invoke('trilium:test', override),
   pushAnnotationToTrilium: (bookId, annotationId) =>
     ipcRenderer.invoke('trilium:push-annotation', bookId, annotationId),
