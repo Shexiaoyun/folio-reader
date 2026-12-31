@@ -81,11 +81,10 @@ export const App: React.FC = () => {
     showToast('已从书架移除');
   };
 
-  const handleSaveSettings = async (next: AppSettings) => {
+  const handleSaveSettings = useCallback(async (next: AppSettings) => {
     const saved = await window.folioAPI.saveSettings(next);
     setSettings(saved);
-    showToast('设置已保存', 'success');
-  };
+  }, []);
 
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
     const saved = await window.folioAPI.saveSettings(partial);

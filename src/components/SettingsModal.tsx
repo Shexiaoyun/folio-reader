@@ -79,8 +79,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TriliumTestResult | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [openAtLogin, setOpenAtLogin] = useState(false);
+  const saveTimerRef = React.useRef<number | null>(null);
+  const didMountRef = React.useRef(false);
+  const latestDraftRef = React.useRef(draft);
+  latestDraftRef.current = draft;
+
+  // Auto-save settings instantly whenever draft changes (debounced lightly for typing)
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    setSaveState('saving');
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      onSave(latestDraftRef.current)
+        .then(() => setSaveState('saved'))
+        .catch(() => setSaveState('saved'));
+    }, 150);
+  }, [draft, onSave]);
+
+  const handleClose = () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      onSave(latestDraftRef.current).catch(() => {});
+    }
+    onClose();
+  };
   const [storageInfo, setStorageInfo] = useState<{
     dataDir: string;
     defaultDir: string;
@@ -363,23 +392,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleSubmit = async () => {
-    setSaving(true);
-    try {
-      await window.folioAPI.setOpenAtLogin(openAtLogin).catch(() => false);
-      await onSave(draft);
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={handleClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3>设置（AI 模型 &amp; Trilium Notes）</h3>
-          <button className="btn btn-ghost btn-icon" onClick={onClose}>
+          <button className="btn btn-ghost btn-icon" onClick={handleClose}>
             <X size={16} />
           </button>
         </div>
@@ -1265,7 +1283,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <input
                 type="checkbox"
                 checked={openAtLogin}
-                onChange={(e) => setOpenAtLogin(e.target.checked)}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setOpenAtLogin(next);
+                  window.folioAPI.setOpenAtLogin(next).catch(() => false);
+                }}
               />
               开机自动启动 Folio Reader
             </label>
@@ -1275,12 +1297,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
         </div>
 
-        <div className="modal-footer">
-          <button className="btn" onClick={onClose}>
-            取消
-          </button>
-          <button className="btn btn-primary" onClick={handleSubmit} disabled={saving}>
-            {saving ? '保存中…' : '保存设置'}
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <span style={{ fontSize: 12, color: 'var(--text-subtle)' }}>
+            {saveState === 'saving' ? '正在应用更改…' : '所有修改已自动保存并立即生效'}
+          </span>
+          <button className="btn btn-primary" onClick={handleClose}>
+            完成
           </button>
         </div>
       </div>

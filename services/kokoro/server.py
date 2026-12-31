@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import List, Optional
 
+import numpy as np
 import soundfile as sf
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -29,6 +30,7 @@ DEFAULT_MODEL = (
     else MODELS_DIR / "kokoro-v1.1-zh-int8.onnx"
 )
 DEFAULT_VOICES = MODELS_DIR / "voices-v1.1-zh.bin"
+CUSTOM_VOICES_DIR = BASE_DIR / "custom_voices"
 DEFAULT_CONFIG = MODELS_DIR / "config.json"
 
 VOICE_LABELS = {
@@ -49,6 +51,7 @@ app = FastAPI(title="Folio Local Kokoro TTS")
 _kokoro = None
 _zh_g2p = None
 _voices: List[str] = []
+_custom_voices: dict[str, np.ndarray] = {}
 
 
 def get_kokoro():
@@ -75,14 +78,75 @@ def get_kokoro():
     except Exception:
         raw_voices = []
 
+    # Load optional custom voice embeddings from services/kokoro/custom_voices/ (.npy / .bin)
+    _custom_voices.clear()
+    CUSTOM_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    for fp in sorted(CUSTOM_VOICES_DIR.iterdir()):
+        if not fp.is_file():
+            continue
+        ext = fp.suffix.lower()
+        try:
+            if ext == ".npy":
+                arr = np.load(fp).astype(np.float32)
+                _custom_voices[fp.stem] = arr
+            elif ext == ".bin":
+                raw = np.fromfile(fp, dtype=np.float32)
+                if raw.size > 0 and raw.size % 256 == 0:
+                    _custom_voices[fp.stem] = raw.reshape(-1, 1, 256)
+        except Exception as exc:
+            print(f"[kokoro] skip custom voice {fp.name}: {exc}")
+
+    merged = list(dict.fromkeys(list(_custom_voices.keys()) + raw_voices))
     _voices = sorted(
-        raw_voices,
+        merged,
         key=lambda v: (
-            0 if v.startswith("zf_") else 1 if v.startswith("zm_") else 2,
+            -1 if v in _custom_voices else 0 if v.startswith("zf_") else 1 if v.startswith("zm_") else 2,
             v,
         ),
     )
     return _kokoro
+
+
+def resolve_voice_style(kokoro, requested: str, text: str):
+    """
+    Supports:
+      - Built-in voice IDs (e.g. 'zf_001')
+      - Custom .npy/.bin files in custom_voices/
+      - Blended voices with '+' (e.g. 'zf_001+zf_002' or '0.7*zf_001+0.3*zm_009')
+    """
+    if "+" in requested:
+        total_w = 0.0
+        blended = None
+        for part in requested.split("+"):
+            part = part.strip()
+            if not part:
+                continue
+            w = 1.0
+            vid = part
+            if "*" in part:
+                w_str, vid = part.split("*", 1)
+                try:
+                    w = float(w_str.strip())
+                except ValueError:
+                    w = 1.0
+                vid = vid.strip()
+            vec = (
+                _custom_voices[vid]
+                if vid in _custom_voices
+                else kokoro.get_voice_style(vid)
+                if vid in _voices
+                else None
+            )
+            if vec is None:
+                continue
+            blended = vec * w if blended is None else blended + vec * w
+            total_w += w
+        if blended is not None and total_w > 0:
+            return (blended / total_w).astype(np.float32)
+
+    if requested in _custom_voices:
+        return _custom_voices[requested]
+    return pick_voice(requested, text)
 
 
 def has_cjk(text: str) -> bool:
@@ -129,6 +193,8 @@ def pick_voice(requested: str, text: str) -> str:
 
 
 def label_voice(voice_id: str) -> str:
+    if voice_id in _custom_voices:
+        return f"自定义音色：{voice_id}"
     if voice_id in VOICE_LABELS:
         return VOICE_LABELS[voice_id]
     if voice_id.startswith("zf_"):
@@ -193,32 +259,34 @@ def create_speech(req: SpeechRequest):
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
-    voice_id = pick_voice((req.voice or "zf_001").strip(), text)
+    requested_voice = (req.voice or "zf_001").strip()
+    voice_arg = resolve_voice_style(kokoro, requested_voice, text)
+    is_zh = requested_voice.startswith(("zf_", "zm_")) or has_cjk(text)
     speed = max(0.5, min(2.0, float(req.speed or 1.0)))
     config_exists = Path(os.environ.get("KOKORO_CONFIG", str(DEFAULT_CONFIG))).exists()
 
     try:
-        if (voice_id.startswith(("zf_", "zm_")) or has_cjk(text)) and config_exists:
+        if is_zh and config_exists:
             g2p = get_zh_g2p()
             if g2p:
                 phonemes, _ = g2p(text)
                 samples, sample_rate = kokoro.create(
                     phonemes,
-                    voice=voice_id,
+                    voice=voice_arg,
                     speed=speed,
                     is_phonemes=True,
                 )
             else:
                 samples, sample_rate = kokoro.create(
-                    text, voice=voice_id, speed=speed, lang="cmn"
+                    text, voice=voice_arg, speed=speed, lang="cmn"
                 )
         elif has_cjk(text):
             samples, sample_rate = kokoro.create(
-                text, voice=voice_id, speed=speed, lang="cmn"
+                text, voice=voice_arg, speed=speed, lang="cmn"
             )
         else:
             samples, sample_rate = kokoro.create(
-                text, voice=voice_id, speed=speed, lang="en-us"
+                text, voice=voice_arg, speed=speed, lang="en-us"
             )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Kokoro synthesis failed: {exc}")
