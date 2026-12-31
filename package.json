@@ -24,6 +24,8 @@
       "dist/**/*",
       "build/icon.ico",
       "services/kokoro/server.py",
+      "services/stt/server.py",
+      "services/cosyvoice/server.py",
       "package.json"
     ],
     "win": {

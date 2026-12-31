@@ -129,6 +129,71 @@ export interface FolioAPI {
       error?: string;
     }) => void
   ) => () => void;
+  getLocalVoiceStatus: (id: 'stt' | 'cosyvoice') => Promise<{
+    id: 'stt' | 'cosyvoice';
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  startLocalVoice: (id: 'stt' | 'cosyvoice') => Promise<{
+    id: 'stt' | 'cosyvoice';
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  stopLocalVoice: (id: 'stt' | 'cosyvoice') => Promise<{
+    id: 'stt' | 'cosyvoice';
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  installLocalStt: (modelSize: string) => Promise<{
+    id: 'stt' | 'cosyvoice';
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  installCosyVoice: () => Promise<{
+    id: 'stt' | 'cosyvoice';
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  cancelLocalVoiceInstall: (id: 'stt' | 'cosyvoice') => Promise<void>;
+  addCosyVoiceRef: (payload: {
+    name: string;
+    promptText: string;
+  }) => Promise<{ ok: boolean; voiceId?: string; error?: string }>;
+  onLocalVoiceInstallProgress: (
+    callback: (ev: {
+      id: 'stt' | 'cosyvoice';
+      stage: string;
+      percent: number;
+      message: string;
+      done: boolean;
+      error?: string;
+    }) => void
+  ) => () => void;
   testTrilium: (override?: TriliumSettings) => Promise<TriliumTestResult>;
   pushAnnotationToTrilium: (bookId: string, annotationId: string) => Promise<TriliumPushResult>;
   pushQuickNoteToTrilium: (
@@ -209,6 +274,30 @@ const api: FolioAPI = {
     };
     ipcRenderer.on('kokoro:install-progress', handler);
     return () => ipcRenderer.removeListener('kokoro:install-progress', handler);
+  },
+  getLocalVoiceStatus: (id) => ipcRenderer.invoke('local-voice:status', id),
+  startLocalVoice: (id) => ipcRenderer.invoke('local-voice:start', id),
+  stopLocalVoice: (id) => ipcRenderer.invoke('local-voice:stop', id),
+  installLocalStt: (modelSize) => ipcRenderer.invoke('local-voice:install-stt', modelSize),
+  installCosyVoice: () => ipcRenderer.invoke('local-voice:install-cosyvoice'),
+  cancelLocalVoiceInstall: (id) => ipcRenderer.invoke('local-voice:cancel-install', id),
+  addCosyVoiceRef: (payload) => ipcRenderer.invoke('local-voice:add-cosy-ref', payload),
+  onLocalVoiceInstallProgress: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: {
+        id: 'stt' | 'cosyvoice';
+        stage: string;
+        percent: number;
+        message: string;
+        done: boolean;
+        error?: string;
+      }
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on('local-voice:install-progress', handler);
+    return () => ipcRenderer.removeListener('local-voice:install-progress', handler);
   },
   testTrilium: (override) => ipcRenderer.invoke('trilium:test', override),
   pushAnnotationToTrilium: (bookId, annotationId) =>

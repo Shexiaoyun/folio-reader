@@ -100,6 +100,8 @@ export interface VoiceSettings {
   sttApiKey: string;
   sttModel: string;
   sttLanguage: string;
+  autoStartLocalStt: boolean;
+  localSttModel: string;
   // Stage 1 & 2: Text-to-Speech
   ttsEngine: TtsEngine;
   ttsSystemVoice?: string;
@@ -110,6 +112,7 @@ export interface VoiceSettings {
   ttsVoice: string;
   ttsRate: number;
   autoStartKokoro: boolean;
+  autoStartCosyVoice: boolean;
   // UX toggles
   autoSendAfterStt: boolean;
   autoSpeakReply: boolean;
@@ -231,6 +234,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     sttApiKey: '',
     sttModel: 'gpt-4o-mini-transcribe',
     sttLanguage: 'zh',
+    autoStartLocalStt: false,
+    localSttModel: 'small',
     ttsEngine: 'system',
     ttsSystemVoice: '',
     ttsReuseAiConfig: true,
@@ -239,7 +244,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     ttsModel: 'tts-1',
     ttsVoice: 'alloy',
     ttsRate: 1.05,
-    autoStartKokoro: true,
+    autoStartKokoro: false,
+    autoStartCosyVoice: false,
     autoSendAfterStt: false,
     autoSpeakReply: false,
     realtimeReuseAiConfig: true,

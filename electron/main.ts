@@ -52,6 +52,17 @@ import {
   type KokoroMirror,
 } from './kokoro-manager';
 import {
+  addCosyVoiceReference,
+  cancelLocalServiceInstall,
+  getLocalServiceStatus,
+  installCosyVoice2,
+  installFasterWhisper,
+  startLocalServiceIfInstalled,
+  stopAllLocalServices,
+  stopLocalService,
+  type LocalServiceId,
+} from './local-voice-manager';
+import {
   exportBookNotesToTrilium,
   pushAnnotationToTrilium,
   pushQuickNoteToTrilium,
@@ -420,6 +431,41 @@ function registerIpcHandlers(): void {
     cancelKokoroInstall();
   });
 
+  ipcMain.handle('local-voice:status', (_event, id: LocalServiceId) =>
+    getLocalServiceStatus(id)
+  );
+  ipcMain.handle('local-voice:start', (_event, id: LocalServiceId) =>
+    startLocalServiceIfInstalled(id)
+  );
+  ipcMain.handle('local-voice:stop', (_event, id: LocalServiceId) => {
+    stopLocalService(id);
+    return getLocalServiceStatus(id);
+  });
+  ipcMain.handle(
+    'local-voice:install-stt',
+    async (event, modelSize: string) =>
+      installFasterWhisper(modelSize || 'small', (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('local-voice:install-progress', progress);
+        }
+      })
+  );
+  ipcMain.handle('local-voice:install-cosyvoice', async (event) =>
+    installCosyVoice2((progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('local-voice:install-progress', progress);
+      }
+    })
+  );
+  ipcMain.handle('local-voice:cancel-install', (_event, id: LocalServiceId) => {
+    cancelLocalServiceInstall(id);
+  });
+  ipcMain.handle(
+    'local-voice:add-cosy-ref',
+    (_event, payload: { name: string; promptText: string }) =>
+      addCosyVoiceReference(payload)
+  );
+
   ipcMain.handle('trilium:test', async (_event, override?: TriliumSettings) => {
     const settings = override ?? (await getSettings()).trilium;
     return testTriliumConnection(settings);
@@ -496,13 +542,20 @@ app.whenReady().then(() => {
   registerIpcHandlers();
   createWindow();
 
-  // Auto-start local Kokoro TTS ONLY if installed AND enabled in settings
+  // Auto-start optional local voice services ONLY if installed AND explicitly enabled
   getSettings()
     .then((s) => {
       if (s.voice.autoStartKokoro && s.voice.ttsEngine === 'api') {
-        return startKokoroIfInstalled();
+        startKokoroIfInstalled().catch(() => {});
       }
-      return undefined;
+      if (s.voice.autoStartLocalStt) {
+        startLocalServiceIfInstalled('stt', {
+          WHISPER_MODEL: s.voice.localSttModel || 'small',
+        }).catch(() => {});
+      }
+      if (s.voice.autoStartCosyVoice && s.voice.ttsEngine === 'api') {
+        startLocalServiceIfInstalled('cosyvoice').catch(() => {});
+      }
     })
     .catch(() => {});
 
@@ -517,6 +570,7 @@ app.on('window-all-closed', () => {
   stopRealtimeSession();
   abortAllTts();
   stopKokoro();
+  stopAllLocalServices();
   if (process.platform !== 'darwin') {
     app.quit();
   }
@@ -524,4 +578,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   stopKokoro();
+  stopAllLocalServices();
 });
