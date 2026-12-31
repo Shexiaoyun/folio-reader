@@ -110,6 +110,25 @@ export interface FolioAPI {
     error?: string;
   }>;
   getKokoroVoices: (baseUrl?: string) => Promise<Array<{ id: string; name: string }>>;
+  installKokoro: (mirror: 'hf-mirror' | 'huggingface') => Promise<{
+    installed: boolean;
+    running: boolean;
+    managed: boolean;
+    serviceDir: string | null;
+    url: string;
+    voices: Array<{ id: string; name: string }>;
+    error?: string;
+  }>;
+  cancelKokoroInstall: () => Promise<void>;
+  onKokoroInstallProgress: (
+    callback: (ev: {
+      stage: string;
+      percent: number;
+      message: string;
+      done: boolean;
+      error?: string;
+    }) => void
+  ) => () => void;
   testTrilium: (override?: TriliumSettings) => Promise<TriliumTestResult>;
   pushAnnotationToTrilium: (bookId: string, annotationId: string) => Promise<TriliumPushResult>;
   pushQuickNoteToTrilium: (
@@ -179,6 +198,18 @@ const api: FolioAPI = {
   startKokoro: () => ipcRenderer.invoke('kokoro:start'),
   stopKokoro: () => ipcRenderer.invoke('kokoro:stop'),
   getKokoroVoices: (baseUrl) => ipcRenderer.invoke('kokoro:voices', baseUrl),
+  installKokoro: (mirror) => ipcRenderer.invoke('kokoro:install', mirror),
+  cancelKokoroInstall: () => ipcRenderer.invoke('kokoro:cancel-install'),
+  onKokoroInstallProgress: (callback) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      payload: { stage: string; percent: number; message: string; done: boolean; error?: string }
+    ) => {
+      callback(payload);
+    };
+    ipcRenderer.on('kokoro:install-progress', handler);
+    return () => ipcRenderer.removeListener('kokoro:install-progress', handler);
+  },
   testTrilium: (override) => ipcRenderer.invoke('trilium:test', override),
   pushAnnotationToTrilium: (bookId, annotationId) =>
     ipcRenderer.invoke('trilium:push-annotation', bookId, annotationId),

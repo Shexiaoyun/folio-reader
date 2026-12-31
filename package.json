@@ -23,6 +23,7 @@
     "files": [
       "dist/**/*",
       "build/icon.ico",
+      "services/kokoro/server.py",
       "package.json"
     ],
     "win": {

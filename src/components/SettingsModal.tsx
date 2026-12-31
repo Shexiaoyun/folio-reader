@@ -130,6 +130,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     error?: string;
   } | null>(null);
   const [kokoroBusy, setKokoroBusy] = useState(false);
+  const [kokoroMirror, setKokoroMirror] = useState<'hf-mirror' | 'huggingface'>('hf-mirror');
+  const [installProgress, setInstallProgress] = useState<{
+    stage: string;
+    percent: number;
+    message: string;
+    done: boolean;
+    error?: string;
+  } | null>(null);
   const [systemVoices, setSystemVoices] = useState<Array<{ name: string; lang: string }>>([]);
 
   useEffect(() => {
@@ -144,6 +152,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }
       })
       .catch(() => {});
+
+    const unsubInstall = window.folioAPI.onKokoroInstallProgress((ev) => {
+      setInstallProgress(ev);
+    });
 
     const loadVoices = () => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -161,9 +173,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
       return () => {
+        unsubInstall();
         window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
       };
     }
+    return () => {
+      unsubInstall();
+    };
   }, []);
 
   const handleFetchAiModels = async () => {
@@ -240,6 +256,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setKokoroStatus(next);
       if (next.voices.length > 0) {
         setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
+      }
+    } finally {
+      setKokoroBusy(false);
+    }
+  };
+
+  const handleInstallKokoro = async () => {
+    setKokoroBusy(true);
+    setInstallProgress({
+      stage: 'prepare',
+      percent: 2,
+      message: '正在初始化安装任务…',
+      done: false,
+    });
+    try {
+      const next = await window.folioAPI.installKokoro(kokoroMirror);
+      setKokoroStatus(next);
+      if (next.running) {
+        if (next.voices.length > 0) {
+          setTtsVoices(next.voices.map((v) => ({ value: v.id, label: v.name })));
+        }
+        setDraft((d) => ({
+          ...d,
+          voice: {
+            ...d.voice,
+            ttsEngine: 'api',
+            ttsReuseAiConfig: false,
+            ttsBaseUrl: next.url,
+            ttsModel: 'kokoro',
+            ttsVoice: next.voices.find((v) => v.id === 'zf_001')?.id ?? next.voices[0]?.id ?? 'zf_001',
+            autoStartKokoro: true,
+          },
+        }));
       }
     } finally {
       setKokoroBusy(false);
@@ -588,7 +637,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     )}
                   </div>
-                  {kokoroStatus?.installed && (
+                  {kokoroStatus?.installed ? (
                     <label className="checkbox-row" style={{ fontSize: 12 }}>
                       <input
                         type="checkbox"
@@ -602,6 +651,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                       启动 Folio 时自动拉起本地 Kokoro 服务（退出时自动关闭）
                     </label>
+                  ) : (
+                    kokoroStatus && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <select
+                            className="select"
+                            style={{ width: 'auto', flex: 1, minWidth: 150, padding: '5px 8px', fontSize: 12 }}
+                            value={kokoroMirror}
+                            disabled={kokoroBusy}
+                            onChange={(e) =>
+                              setKokoroMirror(e.target.value as 'hf-mirror' | 'huggingface')
+                            }
+                          >
+                            <option value="hf-mirror">国内镜像（hf-mirror.com，推荐）</option>
+                            <option value="huggingface">官方源（huggingface.co）</option>
+                          </select>
+                          {kokoroBusy ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              onClick={() => window.folioAPI.cancelKokoroInstall().catch(() => {})}
+                            >
+                              取消下载
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={handleInstallKokoro}
+                            >
+                              一键下载并配置 Kokoro（约 160 MB）
+                            </button>
+                          )}
+                        </div>
+                        <span className="form-hint">
+                          自动创建独立 Python 环境、下载 `kokoro-v1.1-zh-int8.onnx` 与 103 个内置中文音色，完成后自动配置地址与默认音色。需本机已安装 `uv` 或 Python 3.12。
+                        </span>
+                      </div>
+                    )
+                  )}
+                  {installProgress && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div className="install-progress-track">
+                        <div
+                          className={`install-progress-fill ${
+                            installProgress.stage === 'error' ? 'error' : ''
+                          }`}
+                          style={{ width: `${Math.max(0, Math.min(100, installProgress.percent))}%` }}
+                        />
+                      </div>
+                      <span
+                        className="form-hint"
+                        style={{
+                          color:
+                            installProgress.stage === 'error'
+                              ? 'var(--danger)'
+                              : installProgress.stage === 'done'
+                              ? 'var(--success)'
+                              : 'var(--text-muted)',
+                        }}
+                      >
+                        {installProgress.message}
+                      </span>
+                    </div>
                   )}
                   {kokoroStatus?.error && (
                     <span className="form-hint" style={{ color: 'var(--danger)' }}>

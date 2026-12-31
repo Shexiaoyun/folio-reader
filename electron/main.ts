@@ -43,10 +43,13 @@ import {
   stopRealtimeSession,
 } from './realtime-service';
 import {
+  cancelKokoroInstall,
   fetchKokoroVoices,
   getKokoroStatus,
+  installKokoro,
   startKokoroIfInstalled,
   stopKokoro,
+  type KokoroMirror,
 } from './kokoro-manager';
 import {
   exportBookNotesToTrilium,
@@ -406,6 +409,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('kokoro:voices', (_event, baseUrl?: string) =>
     fetchKokoroVoices(baseUrl)
   );
+  ipcMain.handle('kokoro:install', async (event, mirror: KokoroMirror) => {
+    return installKokoro(mirror || 'hf-mirror', (progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('kokoro:install-progress', progress);
+      }
+    });
+  });
+  ipcMain.handle('kokoro:cancel-install', () => {
+    cancelKokoroInstall();
+  });
 
   ipcMain.handle('trilium:test', async (_event, override?: TriliumSettings) => {
     const settings = override ?? (await getSettings()).trilium;
