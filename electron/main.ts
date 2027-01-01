@@ -9,7 +9,6 @@ import type {
   BookIndexEntry,
   BookRecord,
   PageTranslation,
-  RealtimeEventPayload,
   SelectionTranslation,
   TriliumSettings,
 } from '../shared/types';
@@ -47,12 +46,6 @@ import {
   synthesizeSpeech,
   transcribeAudio,
 } from './voice-service';
-import {
-  interruptRealtimeResponse,
-  sendRealtimeAudioChunk,
-  startRealtimeSession,
-  stopRealtimeSession,
-} from './realtime-service';
 import {
   fetchKokoroVoices,
   getKokoroStatus,
@@ -416,43 +409,6 @@ function registerIpcHandlers(): void {
     else abortAllTts();
   });
 
-  ipcMain.handle(
-    'realtime:start',
-    async (
-      event,
-      context: {
-        bookTitle: string;
-        locationLabel?: string;
-        selectedText?: string;
-        pageText?: string;
-      }
-    ) => {
-      const settings = await getSettings();
-      startRealtimeSession(
-        settings.voice,
-        settings.ai,
-        context,
-        (payload: RealtimeEventPayload) => {
-          if (!event.sender.isDestroyed()) {
-            event.sender.send('realtime:event', payload);
-          }
-        }
-      );
-    }
-  );
-
-  ipcMain.handle('realtime:audio', (_event, pcm16Base64: string) => {
-    sendRealtimeAudioChunk(pcm16Base64);
-  });
-
-  ipcMain.handle('realtime:interrupt', () => {
-    interruptRealtimeResponse();
-  });
-
-  ipcMain.handle('realtime:stop', () => {
-    stopRealtimeSession();
-  });
-
   ipcMain.handle('kokoro:status', () => getKokoroStatus());
   ipcMain.handle('kokoro:start', () => startKokoroIfInstalled());
   ipcMain.handle('kokoro:stop', () => {
@@ -592,7 +548,6 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  stopRealtimeSession();
   abortAllTts();
   stopKokoro();
   stopAllLocalServices();

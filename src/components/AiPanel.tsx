@@ -4,7 +4,6 @@ import {
   BookmarkPlus,
   Mic,
   MicOff,
-  Radio,
   Send,
   Settings,
   Sparkles,
@@ -36,7 +35,7 @@ interface AiPanelProps {
   onStartScreenshot: () => void;
   onChangeIntensity: (intensity: AiAgentIntensity) => void;
   // Voice controls
-  voiceMode: 'idle' | 'recording' | 'transcribing' | 'continuous' | 'realtime';
+  voiceMode: 'idle' | 'recording' | 'transcribing' | 'continuous';
   voiceStatusText: string | null;
   micLevel: number;
   speakingMessageId: string | null;
@@ -44,7 +43,6 @@ interface AiPanelProps {
   onClearTranscribedDraft: () => void;
   onToggleRecord: () => void;
   onToggleContinuous: () => void;
-  onToggleRealtime: () => void;
   onSpeakMessage: (msg: AiChatMessage) => void;
   onStopSpeaking: () => void;
 }
@@ -99,7 +97,6 @@ export const AiPanel: React.FC<AiPanelProps> = ({
   onClearTranscribedDraft,
   onToggleRecord,
   onToggleContinuous,
-  onToggleRealtime,
   onSpeakMessage,
   onStopSpeaking,
 }) => {
@@ -211,15 +208,6 @@ export const AiPanel: React.FC<AiPanelProps> = ({
             onClick={onToggleContinuous}
           >
             <AudioLines size={14} />
-          </button>
-          <button
-            className={`btn btn-ghost btn-icon btn-sm ${
-              voiceMode === 'realtime' ? 'voice-live-btn' : ''
-            }`}
-            title="实时语音对话（OpenAI Realtime WebSocket API）"
-            onClick={onToggleRealtime}
-          >
-            <Radio size={14} />
           </button>
           <button
             className="btn btn-ghost btn-icon btn-sm"
@@ -373,11 +361,9 @@ export const AiPanel: React.FC<AiPanelProps> = ({
                   ? '正在录音… 点击麦克风结束'
                   : voiceMode === 'transcribing'
                   ? '正在识别语音…'
-                  : voiceMode === 'continuous'
-                  ? '连续陪读监听中… 直接开口提问'
-                  : '实时语音对话中…')}
+                  : '连续陪读监听中… 直接开口提问')}
             </span>
-            {(voiceMode === 'recording' || voiceMode === 'continuous' || voiceMode === 'realtime') && (
+            {(voiceMode === 'recording' || voiceMode === 'continuous') && (
               <div className="mic-level-track">
                 <div
                   className="mic-level-fill"
@@ -464,11 +450,7 @@ export const AiPanel: React.FC<AiPanelProps> = ({
             }`}
             style={{ height: 54, width: 42, padding: 0, flexShrink: 0 }}
             title="语音提问（Alt+V 开始 / 结束录音）"
-            disabled={
-              voiceMode === 'transcribing' ||
-              voiceMode === 'continuous' ||
-              voiceMode === 'realtime'
-            }
+            disabled={voiceMode === 'transcribing' || voiceMode === 'continuous'}
             onClick={onToggleRecord}
           >
             {voiceMode === 'recording' ? <MicOff size={16} /> : <Mic size={16} />}

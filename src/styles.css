@@ -1986,10 +1986,6 @@ button {
   background: rgba(180, 60, 60, 0.12);
   border-color: rgba(180, 60, 60, 0.35);
 }
-.voice-status-bar.mode-realtime {
-  background: rgba(47, 122, 83, 0.14);
-  border-color: rgba(47, 122, 83, 0.38);
-}
 .voice-status-dot {
   width: 8px;
   height: 8px;
@@ -2000,9 +1996,6 @@ button {
 }
 .voice-status-bar.mode-recording .voice-status-dot {
   background: var(--danger);
-}
-.voice-status-bar.mode-realtime .voice-status-dot {
-  background: var(--success);
 }
 .voice-status-text {
   flex: 1;
@@ -2024,11 +2017,6 @@ button {
   background: var(--accent);
   border-radius: 999px;
   transition: width 0.06s linear;
-}
-.voice-live-btn {
-  background: rgba(47, 122, 83, 0.18) !important;
-  color: var(--success) !important;
-  border-color: rgba(47, 122, 83, 0.45) !important;
 }
 .voice-recording-btn {
   background: var(--danger) !important;

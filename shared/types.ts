@@ -116,12 +116,6 @@ export interface VoiceSettings {
   // UX toggles
   autoSendAfterStt: boolean;
   autoSpeakReply: boolean;
-  // Stage 3: Native Realtime Voice (OpenAI Realtime WebSocket API)
-  realtimeReuseAiConfig: boolean;
-  realtimeBaseUrl: string;
-  realtimeApiKey: string;
-  realtimeModel: string;
-  realtimeVoice: string;
 }
 
 export interface AppSettings {
@@ -242,20 +236,6 @@ export interface SelectionPayload {
   anchorY: number;
 }
 
-export interface RealtimeEventPayload {
-  type:
-    | 'status'
-    | 'audio_delta'
-    | 'transcript_delta'
-    | 'transcript_done'
-    | 'user_transcript'
-    | 'speech_started'
-    | 'closed'
-    | 'error';
-  data?: string;
-  message?: string;
-}
-
 export const DEFAULT_SETTINGS: AppSettings = {
   ai: {
     baseUrl: 'https://api.openai.com/v1',
@@ -286,11 +266,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoStartCosyVoice: false,
     autoSendAfterStt: false,
     autoSpeakReply: false,
-    realtimeReuseAiConfig: true,
-    realtimeBaseUrl: 'wss://api.openai.com/v1/realtime',
-    realtimeApiKey: '',
-    realtimeModel: 'gpt-4o-realtime-preview',
-    realtimeVoice: 'alloy',
   },
   trilium: {
     enabled: false,

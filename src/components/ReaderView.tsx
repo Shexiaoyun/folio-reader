@@ -57,7 +57,6 @@ import { ScreenshotOverlay } from './ScreenshotOverlay';
 import { TtsPlaybackQueue } from '../voice/tts-queue';
 import { extractCompleteSentences } from '../voice/speech-text';
 import { ContinuousVadSession, VoiceRecorder } from '../voice/audio-recorder';
-import { RealtimeAudioBridge } from '../voice/realtime-audio';
 
 type SidebarTab = 'notes' | 'ai' | 'translate' | 'toc';
 
@@ -148,7 +147,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [isStreaming, setIsStreaming] = useState(false);
   const [agentStatus, setAgentStatus] = useState<string | null>(null);
   const [voiceMode, setVoiceMode] = useState<
-    'idle' | 'recording' | 'transcribing' | 'continuous' | 'realtime'
+    'idle' | 'recording' | 'transcribing' | 'continuous'
   >('idle');
   const [voiceStatusText, setVoiceStatusText] = useState<string | null>(null);
   const [micLevel, setMicLevel] = useState(0);
@@ -439,8 +438,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const ttsStreamBufRef = useRef('');
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const vadRef = useRef<ContinuousVadSession | null>(null);
-  const realtimeAudioRef = useRef<RealtimeAudioBridge | null>(null);
-  const realtimeMsgIdRef = useRef<string | null>(null);
   const handleSendAiRef = useRef<(prompt: string) => void>(() => {});
   const handleToggleRecordRef = useRef<() => void>(() => {});
 
@@ -458,8 +455,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       ttsQueueRef.current?.stop();
       recorderRef.current?.cancel();
       vadRef.current?.stop();
-      realtimeAudioRef.current?.stop();
-      window.folioAPI.stopRealtime().catch(() => {});
     };
   }, [onToast]);
 
@@ -755,82 +750,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     },
     [activeBook.id]
   );
-
-  // Listen for Stage 3 Realtime WebSocket events
-  useEffect(() => {
-    const unsub = window.folioAPI.onRealtimeEvent((ev) => {
-      const bookId = activeBookIdRef.current;
-      if (ev.type === 'status') {
-        setVoiceStatusText(ev.message ?? null);
-      } else if (ev.type === 'speech_started') {
-        realtimeAudioRef.current?.interruptPlayback();
-        window.folioAPI.interruptRealtime().catch(() => {});
-      } else if (ev.type === 'audio_delta' && ev.data) {
-        realtimeAudioRef.current?.playPcmDelta(ev.data);
-      } else if (ev.type === 'user_transcript' && ev.data) {
-        const userMsg: AiChatMessage = {
-          id: uid(),
-          role: 'user',
-          content: ev.data,
-          createdAt: new Date().toISOString(),
-        };
-        setChatsByBook((prev) => {
-          const nextList = [...(prev.get(bookId) ?? []), userMsg];
-          window.folioAPI.saveChats(bookId, nextList).catch(() => {});
-          return new Map(prev).set(bookId, nextList);
-        });
-      } else if (ev.type === 'transcript_delta' && ev.data) {
-        setChatsByBook((prev) => {
-          const list = [...(prev.get(bookId) ?? [])];
-          let targetId = realtimeMsgIdRef.current;
-          if (!targetId) {
-            targetId = uid();
-            realtimeMsgIdRef.current = targetId;
-            list.push({
-              id: targetId,
-              role: 'assistant',
-              content: ev.data!,
-              createdAt: new Date().toISOString(),
-              isStreaming: true,
-            });
-          } else {
-            const idx = list.findIndex((m) => m.id === targetId);
-            if (idx >= 0) {
-              list[idx] = { ...list[idx], content: list[idx].content + ev.data! };
-            }
-          }
-          return new Map(prev).set(bookId, list);
-        });
-      } else if (ev.type === 'transcript_done') {
-        const targetId = realtimeMsgIdRef.current;
-        realtimeMsgIdRef.current = null;
-        if (targetId) {
-          setChatsByBook((prev) => {
-            const list = (prev.get(bookId) ?? []).map((m) =>
-              m.id === targetId
-                ? { ...m, content: ev.data ?? m.content, isStreaming: false }
-                : m
-            );
-            window.folioAPI.saveChats(bookId, list).catch(() => {});
-            return new Map(prev).set(bookId, list);
-          });
-        }
-      } else if (ev.type === 'error') {
-        onToast(ev.message || '实时语音出错', 'error');
-        setVoiceStatusText(ev.message ?? null);
-      } else if (ev.type === 'closed') {
-        realtimeAudioRef.current?.stop();
-        realtimeAudioRef.current = null;
-        realtimeMsgIdRef.current = null;
-        if (voiceModeRef.current === 'realtime') {
-          setVoiceMode('idle');
-          setVoiceStatusText(null);
-          setMicLevel(0);
-        }
-      }
-    });
-    return unsub;
-  }, [onToast]);
 
   // Listen for streaming AI chunks (with Stage 2 sentence-level streaming TTS!)
   useEffect(() => {
@@ -1518,11 +1437,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setMicLevel(0);
       return;
     }
-    if (voiceMode === 'realtime') {
-      await window.folioAPI.stopRealtime();
-      realtimeAudioRef.current?.stop();
-      realtimeAudioRef.current = null;
-    }
     recorderRef.current?.cancel();
     recorderRef.current = null;
 
@@ -1569,54 +1483,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         err instanceof Error ? `无法开启麦克风：${err.message}` : '无法开启麦克风',
         'error'
       );
-    }
-  };
-
-  // Stage 3: Native OpenAI Realtime WebSocket Voice Session
-  const handleToggleRealtime = async () => {
-    if (voiceMode === 'realtime') {
-      await window.folioAPI.stopRealtime();
-      realtimeAudioRef.current?.stop();
-      realtimeAudioRef.current = null;
-      realtimeMsgIdRef.current = null;
-      setVoiceMode('idle');
-      setVoiceStatusText(null);
-      setMicLevel(0);
-      return;
-    }
-
-    vadRef.current?.stop();
-    vadRef.current = null;
-    recorderRef.current?.cancel();
-    recorderRef.current = null;
-    ttsQueueRef.current?.stop();
-
-    const pane = paneRefs.current.get(activeGroupId);
-    const pageText = pane ? await pane.getCurrentText(activePage) : undefined;
-
-    try {
-      const bridge = new RealtimeAudioBridge();
-      realtimeAudioRef.current = bridge;
-      setVoiceMode('realtime');
-      setVoiceStatusText('正在连接实时语音服务…');
-
-      await window.folioAPI.startRealtime({
-        bookTitle: activeBook.title,
-        locationLabel: activeBook.format === 'pdf' ? `第 ${activePage} 页` : undefined,
-        selectedText: pendingAiContext?.text,
-        pageText,
-      });
-
-      await bridge.startCapture((pcmBase64) => {
-        window.folioAPI.sendRealtimeAudio(pcmBase64).catch(() => {});
-      });
-    } catch (err) {
-      realtimeAudioRef.current?.stop();
-      realtimeAudioRef.current = null;
-      await window.folioAPI.stopRealtime().catch(() => {});
-      setVoiceMode('idle');
-      setVoiceStatusText(null);
-      onToast(err instanceof Error ? err.message : '启动实时语音失败', 'error');
     }
   };
 
@@ -2210,7 +2076,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   onClearTranscribedDraft={() => setTranscribedDraft(null)}
                   onToggleRecord={handleToggleRecord}
                   onToggleContinuous={handleToggleContinuous}
-                  onToggleRealtime={handleToggleRealtime}
                   onSpeakMessage={(msg) => ttsQueueRef.current?.speakImmediate(msg.content, msg.id)}
                   onStopSpeaking={() => ttsQueueRef.current?.stop()}
                 />
