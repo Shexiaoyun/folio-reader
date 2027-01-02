@@ -68,11 +68,22 @@ export async function transcribeAudio(
     headers.Authorization = `Bearer ${apiKey.trim()}`;
   }
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: form,
-  });
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (/:8000\b/.test(endpoint)) {
+      throw new Error(
+        `无法连接本地 Faster-Whisper 语音识别服务 (${endpoint})，请前往「设置 → 本地服务」点击启动，或勾选启动 Folio 时自动拉起。`
+      );
+    }
+    throw new Error(`无法连接语音识别接口 (${endpoint})：${raw}`);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -116,18 +127,35 @@ export async function synthesizeSpeech(
       headers.Authorization = `Bearer ${apiKey.trim()}`;
     }
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: voice.ttsModel.trim() || 'tts-1',
-        voice: voice.ttsVoice.trim() || 'alloy',
-        input: payload.text.slice(0, 4096),
-        speed: Math.max(0.5, Math.min(2.0, Number(voice.ttsRate) || 1.0)),
-        response_format: 'mp3',
-      }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: voice.ttsModel.trim() || 'tts-1',
+          voice: voice.ttsVoice.trim() || 'alloy',
+          input: payload.text.slice(0, 4096),
+          speed: Math.max(0.5, Math.min(2.0, Number(voice.ttsRate) || 1.0)),
+          response_format: 'mp3',
+        }),
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') throw err;
+      const raw = err instanceof Error ? err.message : String(err);
+      if (/:9880\b/.test(endpoint)) {
+        throw new Error(
+          `无法连接本地 CosyVoice2 服务 (${endpoint})，请前往「设置 → 本地服务」启动。`
+        );
+      }
+      if (/:8880\b/.test(endpoint)) {
+        throw new Error(
+          `无法连接本地 Kokoro 服务 (${endpoint})，请前往「设置 → 本地服务」启动。`
+        );
+      }
+      throw new Error(`无法连接语音合成接口 (${endpoint})：${raw}`);
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');

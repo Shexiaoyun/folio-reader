@@ -392,6 +392,14 @@ function registerIpcHandlers(): void {
       payload: { audioBytes: Uint8Array; mimeType: string; fileName?: string }
     ) => {
       const settings = await getSettings();
+      if (
+        !settings.voice.sttReuseAiConfig &&
+        /(127\.0\.0\.1|localhost):8000\b/i.test(settings.voice.sttBaseUrl || '')
+      ) {
+        await startLocalServiceIfInstalled('stt', {
+          WHISPER_MODEL: settings.voice.localSttModel || 'small',
+        }).catch(() => {});
+      }
       return transcribeAudio(settings.voice, settings.ai, payload);
     }
   );
@@ -422,9 +430,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle('local-voice:status', (_event, id: LocalServiceId) =>
     getLocalServiceStatus(id)
   );
-  ipcMain.handle('local-voice:start', (_event, id: LocalServiceId) =>
-    startLocalServiceIfInstalled(id)
-  );
+  ipcMain.handle('local-voice:start', async (_event, id: LocalServiceId) => {
+    if (id === 'stt') {
+      const settings = await getSettings();
+      return startLocalServiceIfInstalled('stt', {
+        WHISPER_MODEL: settings.voice.localSttModel || 'small',
+      });
+    }
+    return startLocalServiceIfInstalled(id);
+  });
   ipcMain.handle('local-voice:stop', (_event, id: LocalServiceId) => {
     stopLocalService(id);
     return getLocalServiceStatus(id);

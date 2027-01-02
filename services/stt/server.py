@@ -136,7 +136,10 @@ async def transcribe(
             tmp.write(raw)
             tmp_path = tmp.name
 
-        whisper = get_model(model if model in AVAILABLE_MODELS else DEFAULT_MODEL)
+        req_model = (model or "").strip()
+        if req_model.startswith("Systran/faster-whisper-"):
+            req_model = req_model.replace("Systran/faster-whisper-", "", 1)
+        whisper = get_model(req_model if req_model in AVAILABLE_MODELS else DEFAULT_MODEL)
         audio_np = decode_audio_to_16k(tmp_path)
         lang = (language or "").strip() or None
         try:
